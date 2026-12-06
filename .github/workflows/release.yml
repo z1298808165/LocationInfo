@@ -25,17 +25,17 @@ jobs:
     name: 构建并发布
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0 # 后面要把 update.json 提交回 main，浅克隆推不上去
 
-      - uses: actions/setup-java@v5
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '21'
 
       # v4 默认会做 wrapper 校验，不必再单独跑 gradle/actions/wrapper-validation
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v6
 
       - name: 解析版本号
         id: version
@@ -99,7 +99,7 @@ jobs:
           ls -lh dist
 
       - name: 发布到 Release 页面
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ steps.version.outputs.tag }}
           name: LocationInfo ${{ steps.version.outputs.tag }}
