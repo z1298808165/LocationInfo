@@ -65,6 +65,8 @@ git push origin v1.0.1   # → release.yml：格式检查 → 单测 → assembl
 
 - 版本号由 CI 注入：`versionName` = tag 去掉 `v`，`versionCode` = Actions 的 `run_number`，
   所以 tag 必须递增，不要复用旧 tag。
+- 发布前流水线会用 `apksigner` 校验签名：**包是 debug 签名就直接失败**，不会发到 Release 页面；
+  证书 DN 会打印在 `校验发布签名` 步骤的日志里，可事后核对。
 - 手动补发（tag 打错 / 想重跑）：Actions → Release → Run workflow，填 tag 即可。
 
 ### 需要的仓库 secrets

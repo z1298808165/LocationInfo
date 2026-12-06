@@ -91,6 +91,22 @@ jobs:
             -PversionName="${{ steps.version.outputs.name }}" \
             -PversionCode="${{ github.run_number }}"
 
+      # 守卫：发布包必须是正式签名。用 debug 签名就说明 secret 没生效，直接失败而不是发出去。
+      - name: 校验发布签名
+        run: |
+          APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -1)
+          if [ -z "$APKSIGNER" ]; then
+            echo "::error::没找到 apksigner，无法校验签名"
+            exit 1
+          fi
+          "$APKSIGNER" verify --print-certs app/build/outputs/apk/release/app-release.apk | tee sign-report.txt
+          if grep -q "CN=Android Debug" sign-report.txt; then
+            echo "::error::发布包用的是 debug 签名：检查 RELEASE_KEYSTORE_BASE64 / RELEASE_KEYSTORE_PASSWORD / RELEASE_KEY_ALIAS / RELEASE_KEY_PASSWORD 四个 secret 是否齐全"
+            exit 1
+          fi
+          echo "发布签名校验通过"
+          grep "certificate DN" sign-report.txt
+
       - name: 准备产物
         run: |
           mkdir -p dist
