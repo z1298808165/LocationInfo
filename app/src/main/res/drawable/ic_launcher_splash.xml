@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 闪屏入场动画：定位针下落回弹（挂在主题 windowSplashScreenAnimatedIcon 上） -->
+<animated-vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:drawable="@drawable/ic_splash_pin">
+    <target
+        android:name="pin"
+        android:animation="@animator/splash_pin" />
+</animated-vector>

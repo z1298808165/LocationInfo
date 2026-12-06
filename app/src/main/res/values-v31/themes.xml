@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Android 12+ 的系统闪屏读取平台属性，这里补上（否则会退回默认的应用图标） -->
+    <style name="Theme.LocationInfo.Splash" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="windowSplashScreenBackground">@color/ic_launcher_splash_background</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_launcher_splash</item>
+        <item name="windowSplashScreenAnimationDuration">880</item>
+        <item name="postSplashScreenTheme">@style/Theme.LocationInfo</item>
+        <item name="android:windowSplashScreenBackground">@color/ic_launcher_splash_background</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_launcher_splash</item>
+        <item name="android:windowSplashScreenAnimationDuration">880</item>
+    </style>
+</resources>

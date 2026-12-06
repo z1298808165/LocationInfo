@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.LocationInfo" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+
+    <!--
+      启动闪屏。父主题故意不用库的 Theme.SplashScreen：它会重置窗口的 edge-to-edge 状态，
+      导致顶栏拿不到状态栏 inset（标题被顶到状态栏下面）。这里直接继承应用主题，
+      闪屏属性用库提供的应用级 attr（API < 31 由 splashscreen 库渲染），
+      平台级 attr 放在 values-v31 里覆盖。
+    -->
+    <style name="Theme.LocationInfo.Splash" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="windowSplashScreenBackground">@color/ic_launcher_splash_background</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_launcher_splash</item>
+        <item name="windowSplashScreenAnimationDuration">880</item>
+        <item name="postSplashScreenTheme">@style/Theme.LocationInfo</item>
+    </style>
+</resources>

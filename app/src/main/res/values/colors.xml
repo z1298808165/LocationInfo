@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 图标/闪屏共用的品牌底色：铺满整个图标（不再是圆内留白） -->
+    <color name="ic_launcher_background">#FF2E6BE6</color>
+    <color name="ic_launcher_splash_background">#FF2E6BE6</color>
+</resources>

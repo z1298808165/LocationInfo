@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  定位针入场：从上方落下 → 触底弹起 → 二次小回弹 → 停稳。
+  每段都是单边运动（反弹点速度不为零），落点更深、回弹更高，观感更明显。
+  总时长 880ms，与主题里的 windowSplashScreenAnimationDuration 保持一致。
+-->
+<set xmlns:android="http://schemas.android.com/apk/res/android"
+    android:ordering="sequentially">
+    <objectAnimator
+        android:propertyName="translateY"
+        android:valueFrom="-34.0"
+        android:valueTo="0.0"
+        android:valueType="floatType"
+        android:duration="380"
+        android:interpolator="@interpolator/splash_in" />
+    <objectAnimator
+        android:propertyName="translateY"
+        android:valueFrom="0.0"
+        android:valueTo="-13.0"
+        android:valueType="floatType"
+        android:duration="170"
+        android:interpolator="@interpolator/splash_out" />
+    <objectAnimator
+        android:propertyName="translateY"
+        android:valueFrom="-13.0"
+        android:valueTo="0.0"
+        android:valueType="floatType"
+        android:duration="170"
+        android:interpolator="@interpolator/splash_in" />
+    <objectAnimator
+        android:propertyName="translateY"
+        android:valueFrom="0.0"
+        android:valueTo="-4.0"
+        android:valueType="floatType"
+        android:duration="80"
+        android:interpolator="@interpolator/splash_out" />
+    <objectAnimator
+        android:propertyName="translateY"
+        android:valueFrom="-4.0"
+        android:valueTo="0.0"
+        android:valueType="floatType"
+        android:duration="80"
+        android:interpolator="@interpolator/splash_in" />
+</set>

@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"/>
+<link rel="stylesheet" href="leaflet.css"/>
+<style>
+  html, body { margin:0; padding:0; height:100%; background:#eef1f5; }
+  /* 用 top/left/right/bottom 而不是 inset:0：某些 WebView 版本上 initial containing block 的
+     高度在页面首次布局时还是 0，inset 会算出 0 高度，Leaflet 直接不画东西（地图空白）。 */
+  #map { position:absolute; top:0; left:0; right:0; bottom:0; width:100%; height:100%; }
+  .li-marker { display:flex; align-items:center; justify-content:center; }
+  .li-pin { width:22px; height:22px; border-radius:50% 50% 50% 0; transform:rotate(-45deg);
+            border:2px solid #fff; box-shadow:0 2px 6px rgba(0,0,0,.35); }
+  .li-pin span { transform:rotate(45deg); color:#fff; font:700 10px/22px system-ui; }
+  .li-dot { width:14px;height:14px;border-radius:50%;background:#2e6be6;border:2px solid #fff;
+            box-shadow:0 0 0 2px rgba(46,107,230,.25); }
+  .li-label { background:#fff; border-radius:8px; padding:2px 6px; font:600 11px system-ui;
+              box-shadow:0 1px 4px rgba(0,0,0,.2); color:#222; white-space:nowrap; }
+  .leaflet-control-attribution { font-size:9px !important; }
+  .li-joystick { position:absolute; left:16px; bottom:110px; width:132px; height:132px; border-radius:50%;
+                 background:rgba(255,255,255,.55); border:1px solid rgba(0,0,0,.08); display:none;
+                 touch-action:none; z-index:900; }
+  .li-joystick .knob { position:absolute; left:50%; top:50%; width:52px; height:52px; margin:-26px 0 0 -26px;
+                 border-radius:50%; background:#2e6be6; opacity:.85; }
+  .li-speed { position:absolute; right:16px; bottom:110px; display:none; z-index:900;
+              background:rgba(255,255,255,.8); border-radius:12px; padding:6px 10px;
+              font:600 12px system-ui; color:#222; }
+</style>
+</head>
+<body>
+<div id="map"></div>
+<div class="li-joystick" id="joystick"><div class="knob" id="knob"></div></div>
+<div class="li-speed" id="speedBadge">0.0 m/s</div>
+<script src="leaflet.js"></script>
+<script>
+(function () {
+  var WGS84_SOURCES = { osm: true };
+  var map = L.map('map', { zoomControl: false, attributionControl: true, preferCanvas: true })
+             .setView([39.9087, 116.3975], 15);
+
+  // WebView 首次布局时容器可能是 0 高度，Leaflet 只会记住那一刻的尺寸 → 之后一直「空白」。
+  // 这里在容器尺寸变化时补一次 invalidateSize，并在启动后各补一次，保证地图/标记真的画出来。
+  (function () {
+    var el = document.getElementById('map');
+    function refresh() { try { window.LI.refresh(); } catch (e) {} }
+    if (window.ResizeObserver) { new ResizeObserver(refresh).observe(el); }
+    window.addEventListener('resize', refresh);
+    // 首屏几帧里 WebView 视口高度常常还是 0，这里连续重试到拿到真实高度为止
+    [60, 200, 400, 700, 1000, 1500, 2200, 3000].forEach(function (ms) { setTimeout(refresh, ms); });
+    var tries = 0;
+    var timer = setInterval(function () {
+      refresh();
+      if (++tries > 20) clearInterval(timer);
+    }, 250);
+  })();
+
+  var sources = {
+    osm: {
+      url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+      options: { maxZoom: 19, attribution: '&copy; OpenStreetMap' }
+    },
+    amap: {
+      url: 'https://webrd0{s}.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=2&style=8&x={x}&y={y}&z={z}',
+      options: { maxZoom: 18, subdomains: ['1','2','3','4'], attribution: '&copy; AutoNavi' }
+    },
+    amapSat: {
+      url: 'https://webst0{s}.is.autonavi.com/appmaptile?style=6&scale=2&x={x}&y={y}&z={z}',
+      options: { maxZoom: 18, subdomains: ['1','2','3','4'], attribution: '&copy; AutoNavi' }
+    }
+  };
+  var currentSource = 'osm';
+  var tileLayer = null;
+
+  var markers = {};
+  var pathLine = null;
+  var waypointLayer = L.layerGroup().addTo(map);
+  var accuracyCircle = null;
+  var clickEnabled = true;
+
+  // ---- coordinate helpers (WGS-84 <-> GCJ-02) ----
+  var A = 6378245.0, EE = 0.00669342162296594323;
+  function outOfChina(lat, lon) {
+    return !(lon > 73.66 && lon < 135.05 && lat > 3.86 && lat < 53.55);
+  }
+  function transformLat(x, y) {
+    var ret = -100.0 + 2.0*x + 3.0*y + 0.2*y*y + 0.1*x*y + 0.2*Math.sqrt(Math.abs(x));
+    ret += (20.0*Math.sin(6.0*x*Math.PI) + 20.0*Math.sin(2.0*x*Math.PI)) * 2.0/3.0;
+    ret += (20.0*Math.sin(y*Math.PI) + 40.0*Math.sin(y/3.0*Math.PI)) * 2.0/3.0;
+    ret += (160.0*Math.sin(y/12.0*Math.PI) + 320*Math.sin(y*Math.PI/30.0)) * 2.0/3.0;
+    return ret;
+  }
+  function transformLon(x, y) {
+    var ret = 300.0 + x + 2.0*y + 0.1*x*x + 0.1*x*y + 0.1*Math.sqrt(Math.abs(x));
+    ret += (20.0*Math.sin(6.0*x*Math.PI) + 20.0*Math.sin(2.0*x*Math.PI)) * 2.0/3.0;
+    ret += (20.0*Math.sin(x*Math.PI) + 40.0*Math.sin(x/3.0*Math.PI)) * 2.0/3.0;
+    ret += (150.0*Math.sin(x/12.0*Math.PI) + 300.0*Math.sin(x/30.0*Math.PI)) * 2.0/3.0;
+    return ret;
+  }
+  function wgs2gcj(lat, lon) {
+    if (outOfChina(lat, lon)) return [lat, lon];
+    var dLat = transformLat(lon - 105.0, lat - 35.0);
+    var dLon = transformLon(lon - 105.0, lat - 35.0);
+    var radLat = lat / 180.0 * Math.PI;
+    var magic = Math.sin(radLat); magic = 1 - EE * magic * magic;
+    var sqrtMagic = Math.sqrt(magic);
+    var mgLat = lat + (dLat * 180.0) / ((A * (1 - EE)) / (magic * sqrtMagic) * Math.PI);
+    var mgLon = lon + (dLon * 180.0) / (A / sqrtMagic * Math.cos(radLat) * Math.PI);
+    return [mgLat, mgLon];
+  }
+  function gcj2wgs(lat, lon) {
+    if (outOfChina(lat, lon)) return [lat, lon];
+    var w = [lat, lon];
+    for (var i = 0; i < 3; i++) {
+      var g = wgs2gcj(w[0], w[1]);
+      w = [w[0] + (lat - g[0]), w[1] + (lon - g[1])];
+    }
+    return w;
+  }
+  function toMap(lat, lon) {
+    // Kotlin 侧是用 '...' 拼进 JS 的，参数到这边是字符串；不显式转成数字的话
+    // 「lat + 偏移量」会变成字符串拼接（39.9087 + 0.0014 → "39.90870.0014"），
+    // Leaflet 会直接抛 Invalid LatLng，整张地图（含选点标记）都画不出来。
+    var a = Number(lat), b = Number(lon);
+    return WGS84_SOURCES[currentSource] ? [a, b] : wgs2gcj(a, b);
+  }
+  function fromMap(lat, lon) {
+    var a = Number(lat), b = Number(lon);
+    return WGS84_SOURCES[currentSource] ? [a, b] : gcj2wgs(a, b);
+  }
+
+  function setSource(name) {
+    if (!sources[name]) name = 'osm';
+    currentSource = name;
+    if (tileLayer) map.removeLayer(tileLayer);
+    tileLayer = L.tileLayer(sources[name].url, sources[name].options).addTo(map);
+    tileLayer.setZIndex(0);
+  }
+
+  function pinIcon(color, text, size) {
+    var s = size || 26;
+    return L.divIcon({
+      className: 'li-marker',
+      html: '<div class="li-pin" style="background:' + color + '"><span>' + (text || '') + '</span></div>',
+      iconSize: [s, s], iconAnchor: [s/2, s]
+    });
+  }
+
+  window.LI = {
+    ready: false,
+    // 由 Compose 侧把容器尺寸按 **CSS 像素**（物理像素 / density）推过来。
+    // 不能用物理像素：那样页面会被当成 3 倍宽的视口再缩放去适配，画面糊成一团。
+    // 也不能只靠 CSS 100%：这个 WebView 首次布局的视口高度是 0，Leaflet 会一直按 0 高度画。
+    setSize: function (w, h) {
+      if (!w || !h) return;
+      var el = document.getElementById('map');
+      if (!el || typeof map === 'undefined') return;
+      el.style.width = w + 'px';
+      el.style.height = h + 'px';
+      document.body.style.height = h + 'px';
+      map.invalidateSize();
+    },
+    setSource: function (name) { setSource(name); },
+    setView: function (lat, lon, zoom, animate) {
+      var p = toMap(lat, lon);
+      if (animate) map.flyTo(p, zoom || map.getZoom(), { duration: 0.5 });
+      else map.setView(p, zoom || map.getZoom(), { animate: false });
+    },
+    panTo: function (lat, lon) { map.panTo(toMap(lat, lon)); },
+    zoom: function (delta) { map.setZoom(map.getZoom() + delta); },
+    addMarker: function (id, lat, lon, color, label, draggable, kind) {
+      var p = toMap(lat, lon);
+      if (markers[id]) { map.removeLayer(markers[id]); }
+      var icon = kind === 'dot'
+        ? L.divIcon({ className:'li-marker', html:'<div class="li-dot" style="background:' + (color||'#2e6be6') + '"></div>', iconSize:[14,14], iconAnchor:[7,7] })
+        : pinIcon(color || '#2e6be6', label || '', 28);
+      var m = L.marker(p, { icon: icon, draggable: !!draggable }).addTo(map);
+      if (label) m.bindTooltip(label, { permanent: false, direction: 'top', className: '' });
+      m.on('click', function () { if (window.LIHost) window.LIHost.onMarkerClick(String(id)); });
+      m.on('dragend', function (e) {
+        var ll = e.target.getLatLng();
+        var w = fromMap(ll.lat, ll.lng);
+        if (window.LIHost) window.LIHost.onMarkerDrag(String(id), w[0], w[1]);
+      });
+      markers[id] = m;
+      return true;
+    },
+    removeMarker: function (id) {
+      if (markers[id]) { map.removeLayer(markers[id]); delete markers[id]; }
+    },
+    clearMarkers: function () {
+      for (var k in markers) { map.removeLayer(markers[k]); }
+      markers = {};
+    },
+    setPath: function (pointsJson, color, weight) {
+      var pts = JSON.parse(pointsJson).map(function (p) { return toMap(p[0], p[1]); });
+      if (pathLine) { map.removeLayer(pathLine); pathLine = null; }
+      if (!pts.length) return;
+      pathLine = L.polyline(pts, { color: color || '#2e6be6', weight: weight || 5, opacity: 0.85 }).addTo(map);
+    },
+    setWaypoints: function (pointsJson, activeIndex) {
+      waypointLayer.clearLayers();
+      var pts = JSON.parse(pointsJson);
+      pts.forEach(function (p, i) {
+        var isActive = (activeIndex >= 0 && i === activeIndex);
+        var icon = pinIcon(isActive ? '#e8453c' : '#2e6be6', String(i + 1), isActive ? 32 : 26);
+        var p2 = toMap(p[0], p[1]);
+        L.marker(p2, { icon: icon }).addTo(waypointLayer)
+          .on('click', function () { if (window.LIHost) window.LIHost.onMarkerClick('wp:' + i); });
+      });
+    },
+    setAccuracy: function (lat, lon, radius) {
+      var p = toMap(lat, lon);
+      if (accuracyCircle) map.removeLayer(accuracyCircle);
+      accuracyCircle = L.circle(p, { radius: radius, color: '#2e6be6', weight: 1,
+        fillColor: '#2e6be6', fillOpacity: 0.12 }).addTo(map);
+    },
+    fitPath: function () {
+      if (!pathLine) return;
+      map.fitBounds(pathLine.getBounds(), { padding: [48, 48] });
+    },
+    setClickEnabled: function (enabled) { clickEnabled = !!enabled; },
+    showJoystick: function (show) {
+      document.getElementById('joystick').style.display = show ? 'block' : 'none';
+    },
+    showSpeed: function (text) {
+      var badge = document.getElementById('speedBadge');
+      badge.style.display = text ? 'block' : 'none';
+      if (text) badge.innerText = text;
+    },
+    invalidate: function () { map.invalidateSize(); }
+  };
+
+  map.on('click', function (e) {
+    if (!clickEnabled) return;
+    var w = fromMap(e.latlng.lat, e.latlng.lng);
+    if (window.LIHost) window.LIHost.onMapClick(w[0], w[1]);
+  });
+  map.on('longpress', function (e) {
+    var w = fromMap(e.latlng.lat, e.latlng.lng);
+    if (window.LIHost) window.LIHost.onMapLongClick(w[0], w[1]);
+  });
+  map.on('moveend', function () {
+    var c = map.getCenter();
+    var w = fromMap(c.lat, c.lng);
+    if (window.LIHost && window.LIHost.onCameraChange) {
+      window.LIHost.onCameraChange(w[0], w[1], map.getZoom());
+    }
+  });
+
+  // ---- joystick ----
+  var joy = document.getElementById('joystick');
+  var knob = document.getElementById('knob');
+  var joyActive = false, joyBearing = 0, joySpeed = 0;
+  var maxSpeed = 1.4;
+  function joyMove(ev) {
+    if (!joyActive) return;
+    var rect = joy.getBoundingClientRect();
+    var t = (ev.touches && ev.touches[0]) || ev;
+    var dx = t.clientX - (rect.left + rect.width / 2);
+    var dy = t.clientY - (rect.top + rect.height / 2);
+    var dist = Math.min(Math.sqrt(dx*dx + dy*dy), rect.width/2 - 20);
+    var angle = Math.atan2(dx, -dy) * 180 / Math.PI;
+    joyBearing = (angle + 360) % 360;
+    joySpeed = maxSpeed * (dist / (rect.width/2 - 20));
+    knob.style.transform = 'translate(' + (dist*Math.sin(angle*Math.PI/180)) + 'px,' +
+      (-dist*Math.cos(angle*Math.PI/180)) + 'px)';
+    if (window.LIHost) window.LIHost.onJoystick(joyBearing, joySpeed);
+    ev.preventDefault();
+  }
+  joy.addEventListener('touchstart', function (e) { joyActive = true; joyMove(e); }, { passive: false });
+  joy.addEventListener('touchmove', joyMove, { passive: false });
+  joy.addEventListener('touchend', function (e) {
+    joyActive = false; joySpeed = 0;
+    knob.style.transform = 'translate(0,0)';
+    if (window.LIHost) window.LIHost.onJoystick(joyBearing, 0);
+  });
+
+  setSource('osm');
+  window.LI.ready = true;
+  if (window.LIHost) window.LIHost.onReady();
+})();
+</script>
+</body>
+</html>

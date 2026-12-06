@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- 0.78 倍：针约占图标 1/4，四周留足空间 -->
+    <group
+        android:pivotX="54"
+        android:pivotY="51"
+        android:scaleX="0.78"
+        android:scaleY="0.78">
+        <path
+            android:fillColor="#33001A4D"
+            android:pathData="M54,74 m-11,0 a11,3.6 0 1,0 22,0 a11,3.6 0 1,0 -22,0" />
+        <path android:pathData="M54,31 C46.6,31 40.5,37.1 40.5,44.5 C40.5,54.4 54,71 54,71 C54,71 67.5,54.4 67.5,44.5 C67.5,37.1 61.4,31 54,31 Z M54,50.6 C50.6,50.6 47.9,47.9 47.9,44.5 C47.9,41.1 50.6,38.4 54,38.4 C57.4,38.4 60.1,41.1 60.1,44.5 C60.1,47.9 57.4,50.6 54,50.6 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient
+                    android:type="linear"
+                    android:startX="54"
+                    android:startY="31"
+                    android:endX="54"
+                    android:endY="71"
+                    android:startColor="#FFFFFFFF"
+                    android:endColor="#FFDCE7FF" />
+            </aapt:attr>
+        </path>
+    </group>
+</vector>

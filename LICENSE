@@ -1,0 +1,78 @@
+LocationInfo License and Notices
+
+SPDX-License-Identifier: GPL-3.0-or-later
+
+This repository contains LocationInfo, an LSPosed module (libxposed API 102) that
+simulates location, cellular, Wi-Fi, Bluetooth, and NFC data for authorized
+application testing.
+
+Unless a file or a third-party notice states otherwise, the LocationInfo source
+code in this repository is licensed under the GNU General Public License, version
+3 or any later version published by the Free Software Foundation
+(GPL-3.0-or-later).
+
+Copyright (c) 2026 LocationInfo contributors
+
+You may use, copy, study, modify, and distribute this project under the terms of
+GPL-3.0-or-later. If you distribute modified versions or binaries, provide the
+corresponding source code for the covered work and keep the same license
+obligations.
+
+The full GPL-3.0 license text is available at:
+
+https://www.gnu.org/licenses/gpl-3.0.html
+
+and verbatim in COPYING in this repository.
+
+Third-party components keep their own upstream licenses and notices. If a
+third-party license grants different rights or imposes additional obligations,
+that license continues to apply to that component.
+
+Android / Kotlin direct dependencies:
+
+- AndroidX, Jetpack Compose, and JetBrains Compose Multiplatform: Apache-2.0.
+- Kotlin Gradle plugin and Compose compiler plugin: Apache-2.0.
+- kotlinx.coroutines and kotlinx.serialization: Apache-2.0.
+- Miuix UI (miuix-ui / miuix-preference / miuix-material / miuix-nav /
+  miuix-glass / miuix-icons-symbol): Apache-2.0,
+  https://github.com/compose-miuix-ui/miuix.
+- libxposed api / service / interface (API 102): Apache-2.0,
+  https://github.com/libxposed/api.
+
+Bundled web assets:
+
+- Leaflet 1.9.4 (app/src/main/assets/map/leaflet.js, leaflet.css):
+  BSD-2-Clause, https://github.com/Leaflet/Leaflet.
+- Map tiles and geocoding results are requested at runtime from OpenStreetMap /
+  高德 / 百度 / Google public services; that data is not part of this
+  repository and stays under the respective providers' terms.
+
+Proprietary components (NOT covered by the GPL grant above):
+
+- 高德地图检索 SDK (app/libs/amap-search-9.7.1.jar): proprietary, distributed by
+  高德开放平台 under the 高德开放平台服务条款
+  (https://lbs.amap.com/home/terms/). This jar is **not included in this
+  repository** and is excluded from the GPL-3.0-or-later grant; it must be
+  obtained from 高德 and used under its own license. A build that bundles it is a
+  combination of GPL-covered and proprietary code, so whoever redistributes such
+  a build is responsible for resolving that combination — removing the jar and
+  using the 高德 Web 服务 REST API instead keeps the distributed APK GPL-only.
+
+Build and test tooling (not shipped in the APK):
+
+- Gradle, Android Gradle Plugin, Spotless, ktfmt: Apache-2.0.
+- Android SDK and build tools: Android SDK license and component-specific
+  notices.
+- JUnit 4: Eclipse Public License 1.0.
+
+Trademark and identity:
+
+This license does not grant trademark rights to the LocationInfo name, project
+icon, or maintainer identity. Public forks and redistributed builds should
+clearly mark themselves as modified or unofficial when applicable.
+
+Intended use:
+
+LocationInfo is meant only for authorized application testing, development
+debugging, and security research. Do not use it to fake attendance, bypass
+platform rules, or for any other unlawful purpose.
