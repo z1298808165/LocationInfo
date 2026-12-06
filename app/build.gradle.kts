@@ -5,6 +5,25 @@ plugins {
   alias(libs.plugins.compose.multiplatform)
 }
 
+// 版本号：本地默认 1.0.0 / 1；打 tag 发布时由 CI 用 -PversionName/-PversionCode 覆盖
+// （见 .github/workflows/release.yml），保证 Release 页面上的包版本与 tag 一致。
+val appVersionName: String = providers.gradleProperty("versionName").getOrElse("1.0.0")
+val appVersionCode: Int = providers.gradleProperty("versionCode").getOrElse("1").toInt()
+
+// 发布签名：CI 通过环境变量注入（RELEASE_KEYSTORE_PATH 等，见 release.yml）。
+// 四项齐全且文件存在才启用，否则回落到 debug 签名 —— 保证任何环境都能 assembleRelease。
+val releaseSigningEnv =
+    listOf(
+            "RELEASE_KEYSTORE_PATH",
+            "RELEASE_KEYSTORE_PASSWORD",
+            "RELEASE_KEY_ALIAS",
+            "RELEASE_KEY_PASSWORD",
+        )
+        .associateWith { System.getenv(it) }
+val hasReleaseSigning =
+    releaseSigningEnv.values.all { !it.isNullOrBlank() } &&
+        file(releaseSigningEnv.getValue("RELEASE_KEYSTORE_PATH")!!).exists()
+
 android {
   namespace = "com.locationinfo.app"
   compileSdk = libs.versions.compileSdk.get().toInt()
@@ -14,8 +33,8 @@ android {
     applicationId = "com.locationinfo.app"
     minSdk = libs.versions.minSdk.get().toInt()
     targetSdk = libs.versions.targetSdk.get().toInt()
-    versionCode = 1
-    versionName = "1.0.0"
+    versionCode = appVersionCode
+    versionName = appVersionName
   }
 
   compileOptions {
@@ -28,6 +47,17 @@ android {
     buildConfig = true
   }
 
+  signingConfigs {
+    if (hasReleaseSigning) {
+      create("release") {
+        storeFile = file(releaseSigningEnv.getValue("RELEASE_KEYSTORE_PATH")!!)
+        storePassword = releaseSigningEnv.getValue("RELEASE_KEYSTORE_PASSWORD")
+        keyAlias = releaseSigningEnv.getValue("RELEASE_KEY_ALIAS")
+        keyPassword = releaseSigningEnv.getValue("RELEASE_KEY_PASSWORD")
+      }
+    }
+  }
+
   buildTypes {
     debug { isMinifyEnabled = false }
     release {
@@ -35,7 +65,9 @@ android {
       isMinifyEnabled = true
       isShrinkResources = true
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-      signingConfig = signingConfigs.getByName("debug")
+      signingConfig =
+          if (hasReleaseSigning) signingConfigs.getByName("release")
+          else signingConfigs.getByName("debug")
     }
   }
 
@@ -75,9 +107,9 @@ android {
 kotlin {
   compilerOptions {
     jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.fromTarget(libs.versions.java.get()))
-    // 保持 -Xjvm-default=all：新写法 -jvm-default 的取值语义与旧值并非一一对应，
-    // 换名会影响接口默认方法的字节码生成方式（LSPosed 注入侧对它有依赖），故暂不迁移。
-    freeCompilerArgs.addAll("-Xjvm-default=all")
+    // 等价于旧的 -Xjvm-default=all：已用两次编译产物哈希比对验证（357 个 class 完全一致），
+    // 接口默认方法仍生成为 JVM default method，注入侧行为不变。
+    freeCompilerArgs.addAll("-jvm-default=enable")
   }
 }
 

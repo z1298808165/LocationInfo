@@ -4,6 +4,7 @@
   <h1>LocationInfo</h1>
   <p><b>面向 Android 的定位 / 基站 / Wi-Fi / 蓝牙 / NFC 环境模拟模块 —— 让目标应用看到你想让它看到的环境。</b></p>
   <p>
+    <a href="https://github.com/z1298808165/LocationInfo/releases/latest"><img src="https://img.shields.io/github/v/release/z1298808165/LocationInfo?style=flat-square" alt="Release"/></a>
     <a href="#下载与安装"><img src="https://img.shields.io/badge/Android-11%20--%2016-blue?style=flat-square" alt="Android 11-16"/></a>
     <a href="#下载与安装"><img src="https://img.shields.io/badge/Root-Magisk%20%7C%20KernelSU-red?style=flat-square" alt="Root"/></a>
     <a href="#下载与安装"><img src="https://img.shields.io/badge/LSPosed-libxposed%20API%20102-orange?style=flat-square" alt="libxposed API 102"/></a>
@@ -58,11 +59,13 @@ LocationInfo 是一个 LSPosed 模块（libxposed API 102）：管理端用 Comp
 | 注入框架 | LSPosed（libxposed API 102） |
 | 系统版本 | Android 11+（`minSdk 30`，`compileSdk 37`、`targetSdk 36`） |
 
-1. 安装 `app-debug.apk`，在 LSPosed 里启用 **LocationInfo** 模块。
+1. 从 [Releases](https://github.com/z1298808165/LocationInfo/releases/latest) 下载 `LocationInfo-vX.Y.Z.apk` 并安装，然后在 LSPosed 里启用 **LocationInfo** 模块。
 2. 作用域勾选需要测试的应用（也可以在应用内「作用应用」页勾选，会自动同步到 LSPosed，新增时系统弹一次确认）。
 3. 打开 LocationInfo，地图选点或搜索地点，按需调整参数与坐标系。
 4. 点「开始模拟」，然后**强制停止再打开**目标应用。
 5. 停止后建议同样强制停止目标应用，让它恢复真实数据。
+
+> 每个版本包由 CI 在推送 `v*` tag 时构建并发布，`versionName` 与 tag 一致；想自己构建见 [CONTRIBUTING.md](CONTRIBUTING.md)。
 
 ## 🚀 快速上手
 

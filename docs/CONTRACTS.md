@@ -33,8 +33,11 @@ Release 包（上真机自测用）：
 adb install -r app\build\outputs\apk\release\app-release.apk
 ```
 
-- 签名沿用 `signingConfig = debug`（V2，证书 `CN=Android Debug`）：能和 debug 包互相覆盖安装，
-  但不能覆盖商店/其它密钥签名的同名包（要换包名或先卸载）。
+- **版本号**：`versionName` / `versionCode` 默认 `1.0.0` / `1`，发布时由 CI 用 `-PversionName` /
+  `-PversionCode` 覆盖（tag → 版本名，`run_number` → versionCode）。**不要在脚本里写死 tag 版本**。
+- **签名**：四项环境变量（`RELEASE_KEYSTORE_PATH` / `_PASSWORD` / `RELEASE_KEY_ALIAS` / `RELEASE_KEY_PASSWORD`）
+  齐全且文件存在时用正式签名，否则回落到 `signingConfig = debug`（V2，证书 `CN=Android Debug`）。
+  debug 签名能和自己本机构建的包互相覆盖，但**不能覆盖正式签名包**，反之亦然。
 - `lint { checkReleaseBuilds = false }`：AGP lint 的 `PrivateApiDetector` 分析 `HiddenApi.kt` 会内部崩溃，
   需要静态检查时单独跑 `:app:lintDebug`。
 - **Release 开 R8**：`isMinifyEnabled = true` + `isShrinkResources = true`，保留规则在

@@ -29,6 +29,8 @@
 
 - 版本目录 [`gradle/libs.versions.toml`](gradle/libs.versions.toml) 统一管理依赖与 SDK 版本。
 - `:app` 的 `core` 层补充 JVM 单元测试（地理计算、坐标转换往返精度）。
-- GitHub Actions：格式检查 + 单元测试。
+- CI 分层：PR / 主干推送只跑 `spotlessCheck`；**推送 `v*` tag 才构建 release 包**并自动发布到 Releases 页面。
+- 发布参数由 tag 注入：`versionName` 取 tag 去掉 `v`、`versionCode` 取 Actions `run_number`。
+- 支持从 secret 注入正式签名（`RELEASE_KEYSTORE_BASE64` 等），未配置时回落到 debug 签名。
 
 [1.0.0]: https://github.com/z1298808165/LocationInfo/releases/tag/v1.0.0

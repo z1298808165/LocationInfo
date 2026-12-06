@@ -24,6 +24,7 @@ Thumbs.db
 *.jks
 *.keystore
 keystore.properties
+app/keystore/
 
 # ─────────────────────────────────────────────────────────────
 # 内部协作文件：Agent 约定与技能库，不随仓库发布
