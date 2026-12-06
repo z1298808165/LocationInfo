@@ -25,10 +25,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import com.locationinfo.app.BuildConfig
 import com.locationinfo.app.data.AppLog
 import com.locationinfo.app.data.UpdateCheck
 import com.locationinfo.app.data.UpdateChecker
+import com.locationinfo.app.data.UpdateInfo
 import com.locationinfo.app.ui.components.AppDialog
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Text
@@ -36,10 +39,67 @@ import top.yukonga.miuix.kmp.glass.GlassDialogButton
 import top.yukonga.miuix.kmp.glass.GlassDialogButtonRole
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
+/** 自动检查的节流间隔：连续切前后台时不至于每次都打网络。 */
+private const val AUTO_CHECK_INTERVAL_MS = 60_000L
+
 /**
- * 关于页的「检查更新」入口：一个胶囊按钮 + 结果弹窗。
+ * 每次进入应用（`ON_START`）自动检查更新。
  *
- * 检查走 [UpdateChecker]（GitHub API 主源 + CDN 镜像备源），状态只保留在本页面， 不进 `AppStore` —— 它不是配置，重启后就该重新检查。
+ * 设计取舍：
+ * - **只在新版本时弹窗**：检查失败或已是最新都不打扰用户（失败只写运行日志）；
+ * - **同一版本一次会话只提示一次**：用户关掉后再切回前台不会反复弹；
+ * - **60 秒节流**：避免快速切前后台时重复请求三个源。
+ */
+@Composable
+fun AutoUpdatePrompt() {
+  val context = LocalContext.current
+  val scope = rememberCoroutineScope()
+  var pending by remember { mutableStateOf<UpdateInfo?>(null) }
+  val promptedVersion = remember { mutableStateOf<String?>(null) }
+  val lastCheckAt = remember { mutableStateOf(0L) }
+
+  LifecycleEventEffect(Lifecycle.Event.ON_START) {
+    val now = System.currentTimeMillis()
+    if (now - lastCheckAt.value < AUTO_CHECK_INTERVAL_MS) return@LifecycleEventEffect
+    lastCheckAt.value = now
+    scope.launch {
+      when (val result = UpdateChecker.check(BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE)) {
+        is UpdateCheck.Available -> {
+          if (promptedVersion.value != result.info.versionName) {
+            promptedVersion.value = result.info.versionName
+            pending = result.info
+          }
+        }
+        // 已是最新 / 全部源失败：不打扰用户，UpdateChecker 已经写进运行日志
+        else -> Unit
+      }
+    }
+  }
+
+  pending?.let { info ->
+    AppDialog(
+        title = "发现新版本 ${info.versionName}",
+        summary = "当前版本 ${BuildConfig.VERSION_NAME}",
+        onDismiss = { pending = null },
+    ) {
+      Column(Modifier.fillMaxWidth()) {
+        AvailableUpdateContent(
+            info = info,
+            onLater = { pending = null },
+            onDownload = {
+              openUrl(context, info.downloadUrl.ifBlank { info.releaseUrl })
+              pending = null
+            },
+        )
+      }
+    }
+  }
+}
+
+/**
+ * 关于页的「检查更新」入口：胶囊按钮 + 结果弹窗（手动触发，能看到"已是最新 / 失败原因"）。
+ *
+ * 检查状态只保留在本页面，不进 `AppStore` —— 它不是配置，重启后就该重新检查。
  */
 @Composable
 fun UpdateEntry() {
@@ -82,77 +142,32 @@ fun UpdateEntry() {
       Column(Modifier.fillMaxWidth()) {
         when {
           checking -> {
-            Text(
-                text = "正在检查…",
-                fontSize = 13.sp,
-                color = scheme.onSurfaceVariantSummary,
-            )
+            Text(text = "正在检查…", fontSize = 13.sp, color = scheme.onSurfaceVariantSummary)
             Spacer(Modifier.height(14.dp))
             DialogButton(text = "取消", role = GlassDialogButtonRole.Normal) { dialogOpen = false }
           }
 
           result is UpdateCheck.UpToDate -> {
-            Text(
-                text = "已经是最新版本。",
-                fontSize = 13.sp,
-                color = scheme.onSurfaceVariantSummary,
-            )
+            Text(text = "已经是最新版本。", fontSize = 13.sp, color = scheme.onSurfaceVariantSummary)
             Spacer(Modifier.height(14.dp))
             DialogButton(text = "好", role = GlassDialogButtonRole.Primary) { dialogOpen = false }
           }
 
           result is UpdateCheck.Available -> {
-            val info = (result as UpdateCheck.Available).info
-            Text(
-                text = "发现新版本 ${info.versionName}",
-                fontSize = 15.sp,
-                color = scheme.onSurface,
+            AvailableUpdateContent(
+                info = (result as UpdateCheck.Available).info,
+                onLater = { dialogOpen = false },
+                onDownload = {
+                  val info = (result as UpdateCheck.Available).info
+                  openUrl(context, info.downloadUrl.ifBlank { info.releaseUrl })
+                  dialogOpen = false
+                },
             )
-            Spacer(Modifier.height(6.dp))
-            Text(
-                text = "检查源：${info.source}",
-                fontSize = 11.sp,
-                color = scheme.onSurfaceVariantSummary,
-            )
-            if (info.changelog.isNotBlank()) {
-              Spacer(Modifier.height(10.dp))
-              Text(
-                  text = info.changelog.take(400),
-                  fontSize = 12.sp,
-                  lineHeight = 18.sp,
-                  color = scheme.onSurfaceVariantSummary,
-              )
-            }
-            Spacer(Modifier.height(16.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-              DialogButton(
-                  text = "稍后",
-                  role = GlassDialogButtonRole.Normal,
-                  modifier = Modifier.weight(1f),
-              ) {
-                dialogOpen = false
-              }
-              DialogButton(
-                  text = "去下载",
-                  role = GlassDialogButtonRole.Primary,
-                  modifier = Modifier.weight(1f),
-              ) {
-                openUrl(context, info.downloadUrl.ifBlank { info.releaseUrl })
-                dialogOpen = false
-              }
-            }
           }
 
           result is UpdateCheck.Failed -> {
             val failed = result as UpdateCheck.Failed
-            Text(
-                text = failed.message,
-                fontSize = 13.sp,
-                color = scheme.onSurfaceVariantSummary,
-            )
+            Text(text = failed.message, fontSize = 13.sp, color = scheme.onSurfaceVariantSummary)
             if (failed.attempts.isNotEmpty()) {
               Spacer(Modifier.height(8.dp))
               Text(
@@ -186,6 +201,47 @@ fun UpdateEntry() {
         }
       }
     }
+  }
+}
+
+/** 「发现新版本」的正文：版本号、检查源、更新说明与两个按钮。自动检查与手动检查共用。 */
+@Composable
+private fun AvailableUpdateContent(
+    info: UpdateInfo,
+    onLater: () -> Unit,
+    onDownload: () -> Unit,
+) {
+  val scheme = MiuixTheme.colorScheme
+  Text(text = "发现新版本 ${info.versionName}", fontSize = 15.sp, color = scheme.onSurface)
+  Spacer(Modifier.height(6.dp))
+  Text(
+      text = "检查源：${info.source}",
+      fontSize = 11.sp,
+      color = scheme.onSurfaceVariantSummary,
+  )
+  if (info.changelog.isNotBlank()) {
+    Spacer(Modifier.height(10.dp))
+    Text(
+        text = info.changelog.take(400),
+        fontSize = 12.sp,
+        lineHeight = 18.sp,
+        color = scheme.onSurfaceVariantSummary,
+    )
+  }
+  Spacer(Modifier.height(16.dp))
+  Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    DialogButton(
+        text = "稍后",
+        role = GlassDialogButtonRole.Normal,
+        modifier = Modifier.weight(1f),
+        onClick = onLater,
+    )
+    DialogButton(
+        text = "去下载",
+        role = GlassDialogButtonRole.Primary,
+        modifier = Modifier.weight(1f),
+        onClick = onDownload,
+    )
   }
 }
 

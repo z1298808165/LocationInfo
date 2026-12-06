@@ -161,6 +161,9 @@ private fun AppRootContent(window: Window, onBottomBarInset: (Dp) -> Unit) {
     )
     return
   }
+  // 每次进入应用自动检查更新：只有发现新版本才弹窗，失败静默（结果同时写进运行日志）。
+  com.locationinfo.app.ui.screens.about.AutoUpdatePrompt()
+
   // 返回栈直接用官方 miuix-nav 的 NavBackStack：
   // NavDisplay 的转场 + 预测性返回都靠它——手势时上层页面跟着手指缩/滑向边缘，
   // 下一层页面就在底下露出来（这才是官方的预测性返回观感）。
