@@ -1,0 +1,62 @@
+# 依赖与 SDK 版本的唯一来源：build 脚本里不再出现硬编码版本号。
+# 升级依赖 = 改这里一行，两个模块一起生效。
+
+[versions]
+# 构建工具链
+agp = "9.5.1"
+kotlin = "2.5.0"
+composeMultiplatform = "1.13.0"
+spotless = "8.1.0"
+java = "21"
+
+# Android SDK
+compileSdk = "37"
+compileSdkMinor = "2"
+minSdk = "30"
+targetSdk = "36"
+
+# 运行期依赖
+androidxCore = "1.19.0"
+splashscreen = "1.0.1"
+activityCompose = "1.13.0"
+lifecycle = "2.11.0"
+coroutines = "1.11.0"
+serialization = "1.13.0"
+miuix = "0.9.5-rc04"
+libxposed = "102.0.0"
+
+# 测试
+junit = "4.13.2"
+
+[libraries]
+androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "androidxCore" }
+androidx-splashscreen = { module = "androidx.core:core-splashscreen", version.ref = "splashscreen" }
+androidx-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activityCompose" }
+androidx-lifecycle-runtime-compose = { module = "androidx.lifecycle:lifecycle-runtime-compose", version.ref = "lifecycle" }
+androidx-lifecycle-viewmodel-compose = { module = "androidx.lifecycle:lifecycle-viewmodel-compose", version.ref = "lifecycle" }
+kotlinx-coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-android", version.ref = "coroutines" }
+kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "serialization" }
+
+# MIUIX（UI 唯一来源，见 docs/CONTRACTS.md）
+miuix-ui = { module = "top.yukonga.miuix.kmp:miuix-ui-android", version.ref = "miuix" }
+miuix-icons-symbol = { module = "top.yukonga.miuix.kmp:miuix-icons-symbol-android", version.ref = "miuix" }
+miuix-preference = { module = "top.yukonga.miuix.kmp:miuix-preference-android", version.ref = "miuix" }
+miuix-material = { module = "top.yukonga.miuix.kmp:miuix-material-android", version.ref = "miuix" }
+miuix-nav = { module = "top.yukonga.miuix.kmp:miuix-nav-android", version.ref = "miuix" }
+miuix-glass = { module = "top.yukonga.miuix.kmp:miuix-glass-android", version.ref = "miuix" }
+
+# libxposed API 102：api 由 LSPosed 运行时提供，service / interface 要打进 APK
+libxposed-api = { module = "io.github.libxposed:api", version.ref = "libxposed" }
+libxposed-service = { module = "io.github.libxposed:service", version.ref = "libxposed" }
+# 注意：别名不能叫 libxposed-interface —— interface 是 Kotlin 关键字，生成不了访问器
+libxposed-iface = { module = "io.github.libxposed:interface", version.ref = "libxposed" }
+
+junit = { module = "junit:junit", version.ref = "junit" }
+
+[plugins]
+android-application = { id = "com.android.application", version.ref = "agp" }
+kotlin-android = { id = "org.jetbrains.kotlin.android", version.ref = "kotlin" }
+kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
+kotlin-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }
+compose-multiplatform = { id = "org.jetbrains.compose", version.ref = "composeMultiplatform" }
+spotless = { id = "com.diffplug.spotless", version.ref = "spotless" }

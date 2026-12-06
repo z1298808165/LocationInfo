@@ -4,7 +4,7 @@
 
 ## 项目定位
 
-Android 13+（minSdk 30 / compileSdk 37 / targetSdk 36）的 **LSPosed 模块**，使用 **libxposed API 102**
+Android 11+（minSdk 30 / compileSdk 37 / targetSdk 36）的 **LSPosed 模块**，使用 **libxposed API 102**
 （`io.github.libxposed:api:102.0.0`，运行时由 LSPosed 注入）。同一个 APK 既是「管理器 App」（Compose + MIUIX UI），
 也是注入到目标进程的 Hook 代码。功能对标 LocusMimic：模拟定位、基站模拟、Wi-Fi 模拟、蓝牙模拟、NFC 模拟、路径模拟。
 **不含账号登录 / 授权 / 付费**。
@@ -19,12 +19,16 @@ adb -s <设备序列号> install -r app\build\outputs\apk\debug\app-debug.apk   
 
 > 离线环境装不上 wrapper 的 distribution 时，用本机 Gradle 9.9 直接跑同一条命令即可。
 
+**版本与依赖**：所有版本号只写在 [`gradle/libs.versions.toml`](../gradle/libs.versions.toml)，build 脚本用
+`libs.xxx` 访问器引用；**禁止在 `build.gradle.kts` 里硬编码版本号**。改依赖 = 改版本目录 + 同步
+[`LICENSE`](../LICENSE) 的第三方组件清单。
+
 **只有 Lead 会执行构建**。子模块不要运行 gradle（会互相抢占工程锁）。
 
 Release 包（上真机自测用）：
 
 ```powershell
-& $g --no-daemon :app:assembleRelease
+./gradlew --no-daemon :app:assembleRelease
 # 产物：app\build\outputs\apk\release\app-release.apk（versionName 1.0.0）
 adb install -r app\build\outputs\apk\release\app-release.apk
 ```
@@ -667,10 +671,12 @@ MapView(
 > 编码规范见 [CODING-STANDARDS.md](CODING-STANDARDS.md)；提交前的审查标准与放行条件见
 > [CODE-REVIEW.md](CODE-REVIEW.md)。
 
-1. 编译通过（Lead 会统一构建并把错误回传给你）。
-2. 无 `TODO()`、无未实现分支；功能要么做完要么明确降级并说明。
-3. 关键逻辑要有中文注释说明「为什么这么做」。
-4. 每个 Hook 都要在 LSPosed 日志里可诊断（`ctx.log/warn`）。
+1. `./gradlew spotlessCheck` 与 `./gradlew :app:testDebugUnitTest` 通过（CI 跑的就是这两条）。
+2. 编译通过（Lead 会统一构建并把错误回传给你）。
+3. 无 `TODO()`、无未实现分支；功能要么做完要么明确降级并说明。
+4. 关键逻辑要有中文注释说明「为什么这么做」。
+5. 每个 Hook 都要在 LSPosed 日志里可诊断（`ctx.log/warn`）。
+6. `core/` 层的纯逻辑改动要补 JVM 单测（参考 `app/src/test/.../core/geo/GeoTest.kt`）。
 
 ## 能力解耦（2026-12-06）
 

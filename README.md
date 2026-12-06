@@ -126,11 +126,12 @@ adb shell am broadcast -a com.locationinfo.app.action.STOP -n com.locationinfo.a
 
 ### 技术栈
 
-- Kotlin 2.5 / AGP 9.5 / Gradle 9.9，`compileSdk 37`、`minSdk 30`、`targetSdk 36`
+- Kotlin 2.5 / AGP 9.5 / Gradle 9.9（wrapper 固定版本），`compileSdk 37`、`minSdk 30`、`targetSdk 36`
+- 版本目录 [`gradle/libs.versions.toml`](gradle/libs.versions.toml)：依赖与 SDK 版本的唯一来源，两个模块共用
 - libxposed **API 102**：`META-INF/xposed/module.prop` + `java_init.list`，入口 `com.locationinfo.app.xposed.ModuleEntry`
 - 配置通道：管理端写入 LSPosed remote preferences（`locationinfo` 组），注入端 `XposedModule.getRemotePreferences` 读取；`config` 键存整体配置，`tick` 键每秒更新当前位置
 - UI：MIUIX（`miuix-ui-android` / `miuix-glass-android` / `miuix-nav-android`）+ 自绘地图（Leaflet / WebView）
-- 格式化：Spotless + ktfmt（Google 风格，2 空格块缩进）
+- 质量门禁：Spotless + ktfmt（Google 风格，2 空格块缩进）、core 层 JVM 单元测试、GitHub Actions 格式与测试检查
 
 ### 目录结构
 
@@ -143,23 +144,29 @@ app/src/main/java/com/locationinfo/app
 ├── xposed/        ModuleEntry、HookContext、ModuleState、各功能 Hook
 └── control/       外部广播控制（默认禁用）
 
+app/src/test/      core 层 JVM 单元测试（地理计算、坐标转换）
 probe/             端到端验证用最小 App（读取定位/基站/Wi-Fi 并输出日志）
-docs/              开发契约、架构说明、编码规范、审查标准
+docs/              开发契约、架构说明、编码规范、审查标准、端到端测试（索引见 docs/README.md）
 assets/            文档配图（logo.png 为方形原图，logo-rounded.png 为文档用圆角矩形版）
 tools/             工程脚本：branding（品牌图生成）、e2e（端到端验证）
+gradle/            wrapper + libs.versions.toml（版本目录）
+.github/           CI 工作流与 PR 模板
 ```
 
 ### 开发与协作
 
 | 文件 | 内容 |
 | --- | --- |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | 环境准备、常用命令、提交前自检、可提/不可提的改动 |
+| [docs/README.md](docs/README.md) | 文档索引与推荐阅读顺序 |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | 分层与配置生效链路 |
 | [docs/CONTRACTS.md](docs/CONTRACTS.md) | 硬性契约：依赖方向、UI 组件、Hook 写法、踩坑记录 |
 | [docs/CODING-STANDARDS.md](docs/CODING-STANDARDS.md) | 编码规范：命名、分层、Compose、协程、Hook、日志、注释 |
 | [docs/CODE-REVIEW.md](docs/CODE-REVIEW.md) | 审查标准：分级、四段格式、角度池、专项检查表、放行条件 |
+| [CHANGELOG.md](CHANGELOG.md) | 版本变更记录 |
 
 ```powershell
-# 需要 JDK 17+、Android SDK（platform 37.2、build-tools 36）
+# 需要 JDK 21、Android SDK（platform 37.2、build-tools 36）
 # 首次构建前：把高德检索 SDK 放到 app/libs/amap-search-9.7.1.jar（仓库不跟踪这个专有 jar）
 ./gradlew spotlessApply                 # 自动格式化（提交前必跑）
 ./gradlew :app:assembleDebug            # 模块 APK → app/build/outputs/apk/debug/app-debug.apk

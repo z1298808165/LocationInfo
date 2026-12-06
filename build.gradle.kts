@@ -1,10 +1,10 @@
 plugins {
-  id("com.android.application") version "9.5.1" apply false
-  id("org.jetbrains.kotlin.android") version "2.5.0" apply false
-  id("org.jetbrains.kotlin.plugin.compose") version "2.5.0" apply false
-  id("org.jetbrains.kotlin.plugin.serialization") version "2.5.0" apply false
-  id("org.jetbrains.compose") version "1.13.0" apply false
-  id("com.diffplug.spotless") version "8.1.0"
+  alias(libs.plugins.android.application) apply false
+  alias(libs.plugins.kotlin.android) apply false
+  alias(libs.plugins.kotlin.compose) apply false
+  alias(libs.plugins.kotlin.serialization) apply false
+  alias(libs.plugins.compose.multiplatform) apply false
+  alias(libs.plugins.spotless)
 }
 
 // 统一代码风格：Kotlin 用 ktfmt（Google 风格，2 空格缩进），Java 用 googleJavaFormat。

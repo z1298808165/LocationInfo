@@ -16,6 +16,6 @@ dependencyResolutionManagement {
 
 rootProject.name = "LocationInfo"
 
-include(":app")
-
-include(":probe")
+// :app   —— LSPosed 模块本体（管理端 UI + 注入端 Hook）
+// :probe —— 端到端验证用最小 App，不随模块分发
+include(":app", ":probe")
