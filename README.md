@@ -35,6 +35,7 @@ LocationInfo 是一个 LSPosed 模块（libxposed API 102）：管理端用 Comp
 - **💬 应用内提示条** —— 操作反馈统一走 Miuix Snackbar（跟随主题 / 深色 / 字体，可带「撤销」），不再用系统 Toast。
 - **🗺 自绘地图** —— Leaflet + WebView，OSM / 高德 / 高德卫星瓦片；地点搜索按「高德 REST → 高德 SDK → OSM/Photon」自动回退。
 - **🧰 配套** —— 作用域一键同步 LSPosed、收藏夹、地图图层、运行日志、外部广播控制（默认关闭）、前台服务与通知控制。
+- **🔄 检查更新** —— 关于页一键检查新版本：GitHub Releases 为主源，`update.json` 的 jsDelivr / raw 镜像为备源；请求带时间戳参数绕过 CDN 缓存，发版后立刻就能查到。
 
 ## 🧭 两种生效方式
 

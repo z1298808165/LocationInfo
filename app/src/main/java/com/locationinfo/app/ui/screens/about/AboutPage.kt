@@ -3,8 +3,10 @@ package com.locationinfo.app.ui.screens.about
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
@@ -121,19 +123,23 @@ fun AboutPage(onBack: () -> Unit) {
         }
 
         Spacer(Modifier.height(22.dp))
-        // 重新查看引导：把 onboarded 置回 false，AppRoot 会重新显示引导页
-        Box(
-            modifier =
-                Modifier.clip(RoundedCornerShape(14.dp))
-                    .background(scheme.surface.copy(alpha = 0.55f))
-                    .clickable { AppStore.update { it.copy(onboarded = false) } }
-                    .padding(horizontal = 18.dp, vertical = 11.dp),
-        ) {
-          Text(
-              text = "重新查看引导",
-              fontSize = 13.sp,
-              color = scheme.primary,
-          )
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+          // 检查更新：GitHub Releases 主源 + CDN 镜像备源
+          UpdateEntry()
+          // 重新查看引导：把 onboarded 置回 false，AppRoot 会重新显示引导页
+          Box(
+              modifier =
+                  Modifier.clip(RoundedCornerShape(14.dp))
+                      .background(scheme.surface.copy(alpha = 0.55f))
+                      .clickable { AppStore.update { it.copy(onboarded = false) } }
+                      .padding(horizontal = 18.dp, vertical = 11.dp),
+          ) {
+            Text(
+                text = "重新查看引导",
+                fontSize = 13.sp,
+                color = scheme.primary,
+            )
+          }
         }
 
         Spacer(Modifier.height(26.dp))

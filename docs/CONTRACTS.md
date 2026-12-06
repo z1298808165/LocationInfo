@@ -669,6 +669,20 @@ MapView(
 - `CellularProfile/CellTower`、`WifiProfile/WifiAp`、`BleProfile/BleDevice`、`NfcProfile/NfcTagSpec` 都是可序列化模板。
 - `AppOverride` 支持按包覆盖坐标系 / 策略。
 
+## 检查更新（UpdateChecker）
+
+- 主源：`https://api.github.com/repos/z1298808165/LocationInfo/releases/latest`；
+  备源：仓库根目录的 `update.json`，分别经 jsDelivr CDN 与 `raw.githubusercontent.com` 读取。
+- **必须带缓存穿透参数**：URL 拼 `?t=<epochMillis>`，并带 `Cache-Control: no-cache` / `Pragma: no-cache`。
+  原因：GitHub API 响应约缓存 60 秒、jsDelivr 对 `@main` 文件约 12 小时、raw 约 5 分钟 ——
+  不带参数就会出现「发了新版但检查不到」的假象。
+- `update.json` 由 `.github/workflows/release.yml` 在发版后自动生成并提交回 `main`，
+  **字段固定**：`versionName` / `versionCode` / `downloadUrl` / `releaseUrl` / `changelog` / `publishedAt`；
+  改字段要同时改 `UpdateChecker.kt` 与 workflow。
+- 版本比较：先按版本名逐段数值比较（`1.2.10` > `1.2.9`，预发布后缀视为更旧），
+  `update.json` 带 `versionCode` 时再兜底比一次。单测见 `app/src/test/.../UpdateCheckerTest.kt`。
+- 检查结果只存在关于页的页面状态里，**不进 `AppStore`** —— 它不是配置，重启后应重新检查。
+
 ## 质量要求
 
 > 编码规范见 [CODING-STANDARDS.md](CODING-STANDARDS.md)；提交前的审查标准与放行条件见

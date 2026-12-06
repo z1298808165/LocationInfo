@@ -1,0 +1,8 @@
+{
+  "versionName": "1.0.0",
+  "versionCode": 1,
+  "downloadUrl": "https://github.com/z1298808165/LocationInfo/releases/latest",
+  "releaseUrl": "https://github.com/z1298808165/LocationInfo/releases/latest",
+  "changelog": "首个公开版本：定位 / 基站 / Wi-Fi / 蓝牙 / NFC 环境模拟，按应用独立配置，玻璃界面。",
+  "publishedAt": "2026-12-06T00:00:00Z"
+}
