@@ -178,8 +178,7 @@ object ModuleState {
   /**
    * 某个能力是否生效。
    *
-   * **只有定位需要「开始模拟」这个总开关**；Wi-Fi / 蓝牙 / 基站 / NFC 各自有独立开关，
-   * 不应该被定位是否在跑牵连（否则用户打开 Wi-Fi 开关却什么都不发生）。
+   * **只有定位需要「开始模拟」这个总开关**；Wi-Fi / 蓝牙 / 基站 / NFC 各自有独立开关， 不应该被定位是否在跑牵连（否则用户打开 Wi-Fi 开关却什么都不发生）。
    */
   fun featureEnabled(feature: SimFeature, pkg: String = packageName): Boolean {
     val globalGate =

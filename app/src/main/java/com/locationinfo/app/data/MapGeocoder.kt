@@ -16,8 +16,8 @@ import org.json.JSONObject
 /**
  * 地点搜索 / 逆地理编码统一入口。
  *
- * 默认使用免费的 OpenStreetMap；如果用户在「设置 → 地图服务」里填了自己的高德 Key、百度 AK 或 Google API
- * Key，就切换到对应服务（参考项目同样是「自带地图凭证」的做法）。 所有结果统一转换为 WGS-84 供内部使用。
+ * 默认使用免费的 OpenStreetMap；用户在「设置 → 地图服务」里填了自己的高德 Key、百度 AK 或 Google API Key 时切到对应服务，凭证一律用户自带。
+ * 所有结果统一转换为 WGS-84 供内部使用。
  */
 object MapGeocoder {
 

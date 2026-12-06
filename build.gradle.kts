@@ -8,7 +8,7 @@ plugins {
 }
 
 // 统一代码风格：Kotlin 用 ktfmt（Google 风格，2 空格缩进），Java 用 googleJavaFormat。
-// 与参考项目（srx_core）保持一致，提交前 `./gradlew spotlessApply` 即可。
+// 全项目共用一套格式，提交前 `./gradlew spotlessApply` 即可。
 val kotlinSourceFiles =
     files(
         fileTree("app/src") {

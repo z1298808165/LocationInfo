@@ -15,7 +15,7 @@ import kotlinx.coroutines.withContext
 /**
  * 采集本机当前真实 Wi-Fi 环境并转成模拟模板。
  *
- * 与参考项目「扫描」一致：一键把周围真实热点 + 当前连接信息保存为模板，之后可以在此基础上 增删改，而不必手工输入 SSID/BSSID。
+ * 一键把周围真实热点 + 当前连接信息保存为模板，之后可以在此基础上 增删改，而不必手工输入 SSID/BSSID。
  */
 object WifiScanner {
 

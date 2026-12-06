@@ -9,7 +9,7 @@ import androidx.compose.ui.unit.sp
  * 全站布局度量（对齐 MIUIX 官方页面的栅格：卡片外边距 12dp、行内边距 16dp、分组标题缩进 28dp）。
  *
  * 官方 `Card` / `CardSegment` 的 `outerHorizontalPadding = 12.dp`、`SmallTitle.InsideMargin = 28.dp`；
- * 文字距屏幕边缘 = 12 + 16 = **28dp**。旧实现按参考项目写成 16/32，卡片窄 8dp、文字右移 4dp， 长标题换行位置和官方截图对不上。
+ * 文字距屏幕边缘 = 12 + 16 = **28dp**。写成 16/32 会让卡片窄 8dp、文字右移 4dp， 长标题的换行位置随之偏移。
  */
 object Metrics {
   /** 页面左右边距（官方卡片外边距 12dp）。 */

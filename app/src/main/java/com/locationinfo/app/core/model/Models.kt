@@ -382,7 +382,7 @@ enum class GeocodeProvider(val label: String, val needsKey: Boolean) {
 /**
  * 地图与地点搜索配置。
  *
- * 参考项目支持用户自带地图凭证：这里同样允许填入自己的高德 Key / 百度 AK / Google API Key， 用于「地点搜索」与「逆地理编码」；瓦片本身走公开瓦片服务，不需要 Key。
+ * 地图凭证由用户自带：允许填入自己的高德 Key / 百度 AK / Google API Key， 用于「地点搜索」与「逆地理编码」；瓦片本身走公开瓦片服务，不需要 Key。
  */
 @Serializable
 data class MapConfig(

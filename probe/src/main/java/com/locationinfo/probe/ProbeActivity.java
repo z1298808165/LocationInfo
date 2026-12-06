@@ -11,9 +11,9 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.PackageManager;
+import android.location.GnssStatus;
 import android.location.Location;
 import android.location.LocationManager;
-import android.location.GnssStatus;
 import android.location.OnNmeaMessageListener;
 import android.net.wifi.WifiInfo;
 import android.net.wifi.WifiManager;
@@ -125,7 +125,8 @@ public class ProbeActivity extends android.app.Activity {
         () -> {
           String json = report.toString();
           line("REPORT " + json);
-          sendBroadcast(new Intent(ACTION_RESULT).setPackage(getPackageName()).putExtra("json", json));
+          sendBroadcast(
+              new Intent(ACTION_RESULT).setPackage(getPackageName()).putExtra("json", json));
         },
         3200);
   }
@@ -254,7 +255,6 @@ public class ProbeActivity extends android.app.Activity {
     }
   }
 
-
   private void probeLocationExtra() {
     try {
       LocationManager lm = (LocationManager) getSystemService(LOCATION_SERVICE);
@@ -268,10 +268,14 @@ public class ProbeActivity extends android.app.Activity {
           getMainExecutor(),
           l -> {
             try {
-              report.put("currentLocation", l == null ? JSONObject.NULL
-                  : new JSONObject().put("lat", l.getLatitude()).put("lon", l.getLongitude()));
+              report.put(
+                  "currentLocation",
+                  l == null
+                      ? JSONObject.NULL
+                      : new JSONObject().put("lat", l.getLatitude()).put("lon", l.getLongitude()));
               line("currentLocation " + report.get("currentLocation"));
-            } catch (Throwable ignored) {}
+            } catch (Throwable ignored) {
+            }
             latch.countDown();
           });
       // 通道 3：requestLocationUpdates 连续回调（小程序常走这条）
@@ -280,11 +284,21 @@ public class ProbeActivity extends android.app.Activity {
           new android.location.LocationListener() {
             @Override
             public void onLocationChanged(Location l) {
-              try { stream.put(new JSONObject().put("lat", l.getLatitude()).put("lon", l.getLongitude())); } catch (Throwable ignored) {}
+              try {
+                stream.put(
+                    new JSONObject().put("lat", l.getLatitude()).put("lon", l.getLongitude()));
+              } catch (Throwable ignored) {
+              }
             }
-            @Override public void onProviderEnabled(String p) {}
-            @Override public void onProviderDisabled(String p) {}
-            @Override public void onStatusChanged(String p, int s, Bundle b) {}
+
+            @Override
+            public void onProviderEnabled(String p) {}
+
+            @Override
+            public void onProviderDisabled(String p) {}
+
+            @Override
+            public void onStatusChanged(String p, int s, Bundle b) {}
           };
       lm.requestLocationUpdates("network", 500, 0, li, Looper.getMainLooper());
       handler.postDelayed(
@@ -293,7 +307,8 @@ public class ProbeActivity extends android.app.Activity {
               lm.removeUpdates(li);
               report.put("stream", stream);
               line("stream " + stream);
-            } catch (Throwable ignored) {}
+            } catch (Throwable ignored) {
+            }
           },
           3000);
     } catch (Throwable t) {
@@ -315,7 +330,8 @@ public class ProbeActivity extends android.app.Activity {
                 gnss.put("satellites", status.getSatelliteCount());
                 report.put("gnss", gnss);
                 line("gnss " + gnss);
-              } catch (Throwable ignored) {}
+              } catch (Throwable ignored) {
+              }
             }
           };
       lm.registerGnssStatusCallback(getMainExecutor(), cb);
@@ -336,7 +352,10 @@ public class ProbeActivity extends android.app.Activity {
           (message, ts) -> {
             if (lines.length() < 5) {
               lines.put(message);
-              try { report.put("nmea", lines); } catch (Throwable ignored) {}
+              try {
+                report.put("nmea", lines);
+              } catch (Throwable ignored) {
+              }
               line("nmea " + message);
             }
           };
@@ -346,7 +365,6 @@ public class ProbeActivity extends android.app.Activity {
       line("nmea ERR " + t);
     }
   }
-
 
   /** 覆盖 provider 枚举 / 是否可用 / 最佳 provider —— 很多 app 先判断再请求。 */
   private void probeProviders() {
@@ -380,13 +398,22 @@ public class ProbeActivity extends android.app.Activity {
             @Override
             public void onLocationChanged(Location l) {
               try {
-                report.put("passive", new JSONObject().put("lat", l.getLatitude()).put("lon", l.getLongitude()));
+                report.put(
+                    "passive",
+                    new JSONObject().put("lat", l.getLatitude()).put("lon", l.getLongitude()));
                 line("passive " + report.get("passive"));
-              } catch (Throwable ignored) {}
+              } catch (Throwable ignored) {
+              }
             }
-            @Override public void onProviderEnabled(String p) {}
-            @Override public void onProviderDisabled(String p) {}
-            @Override public void onStatusChanged(String p, int s, Bundle b) {}
+
+            @Override
+            public void onProviderEnabled(String p) {}
+
+            @Override
+            public void onProviderDisabled(String p) {}
+
+            @Override
+            public void onStatusChanged(String p, int s, Bundle b) {}
           };
       lm.requestLocationUpdates(LocationManager.PASSIVE_PROVIDER, 0, 0, li, Looper.getMainLooper());
       line("passive requested");
@@ -402,9 +429,11 @@ public class ProbeActivity extends android.app.Activity {
       if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)
           != PackageManager.PERMISSION_GRANTED) return;
       Intent intent = new Intent(getPackageName() + ".PI_LOCATION").setPackage(getPackageName());
-      int flags = android.os.Build.VERSION.SDK_INT >= 31
-          ? android.app.PendingIntent.FLAG_UPDATE_CURRENT | android.app.PendingIntent.FLAG_MUTABLE
-          : android.app.PendingIntent.FLAG_UPDATE_CURRENT;
+      int flags =
+          android.os.Build.VERSION.SDK_INT >= 31
+              ? android.app.PendingIntent.FLAG_UPDATE_CURRENT
+                  | android.app.PendingIntent.FLAG_MUTABLE
+              : android.app.PendingIntent.FLAG_UPDATE_CURRENT;
       android.app.PendingIntent pi = android.app.PendingIntent.getBroadcast(this, 7, intent, flags);
       lm.requestLocationUpdates("gps", 500, 0, pi);
       line("pendingIntent requested");

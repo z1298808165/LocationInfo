@@ -94,7 +94,7 @@ fun FlowBackground(
   }
 }
 
-/** 平板/宽屏用另一套颜色（和参考项目一致：宽屏布局色块更淡）。 */
+/** 平板/宽屏用另一套颜色（宽屏布局色块更淡）。 */
 @Composable
 private fun shouldUsePadPreset(): Boolean {
   val windowInfo = LocalWindowInfo.current
@@ -316,7 +316,7 @@ private class FlowShaderPainter {
 }
 
 // ---------------------------------------------------------------------------
-// 预设颜色（取自参考项目 srx_core 的 OS3 流彩配色）
+// 预设颜色（OS3 流彩配色：手机 / 平板、浅色 / 深色各一套）
 // ---------------------------------------------------------------------------
 
 internal enum class FlowDeviceType {

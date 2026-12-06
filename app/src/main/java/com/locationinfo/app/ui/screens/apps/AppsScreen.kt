@@ -404,7 +404,7 @@ private fun AppBadgeIcon(packageName: String, label: String, size: Dp = 34.dp) {
 }
 
 /**
- * 应用列表行：布局对齐参考项目（srx_core 的 AppListItem）。
+ * 应用列表行：图标 + 标题 + 包名的单行布局。
  *
  * 图标 42dp、标题 15sp Bold、包名 11sp 次要色、最小行高 62dp； 分隔线 1dp、从图标右侧（75dp）开始，不再是「每个应用一张卡片」。
  */

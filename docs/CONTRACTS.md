@@ -267,8 +267,8 @@ Hook 侧统一通过 `ModuleState.featureEnabled(SimFeature.X, pkg)` 与
 > WebView / 高德 SDK 视图，Compose 的 GraphicsLayer 录不到这些像素，采样会得到黑块。
 > **Backdrop 的录制层里不能包含它的消费者**（玻璃栏本身），否则 `RenderThread` 会采样环递归崩溃。
 >
-> 底部导航栏是「居中悬浮胶囊」：`Modifier.widthIn(max = 340.dp)`（对齐参考项目 srx_core 的玻璃底栏
-> 宽度，4 个入口各约 85dp）、高度 `BottomBarHeight = 68.dp`、材质 `GlassStyles.BionicMediumNormal`
+> 底部导航栏是「居中悬浮胶囊」：`Modifier.widthIn(max = 340.dp)`（4 个入口各约 85dp）、
+> 高度 `BottomBarHeight = 68.dp`、材质 `GlassStyles.BionicMediumNormal`
 > （HyperOS 4 的柔光 / 仿生玻璃着色）、外侧 24dp 边距。**底部占位不再写死常量**：官方
 > `GlassNavigationBar` 会按系统导航条自己加底部外边距（≤16dp→20dp / ≥28dp→系统值 / 其余→12+系统值），
 > 所以 `AppRoot` 用 `BottomBarHeight + 该外边距` 推 `LocalBottomBarInset`（三键导航 116dp、手势 92dp）。
