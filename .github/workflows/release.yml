@@ -52,20 +52,11 @@ jobs:
 
       - name: 检查必需 secret
         env:
-          AMAP_SDK_JAR_BASE64: ${{ secrets.AMAP_SDK_JAR_BASE64 }}
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
         run: |
-          if [ -z "$AMAP_SDK_JAR_BASE64" ]; then
-            echo "::error::缺少 secrets.AMAP_SDK_JAR_BASE64（高德检索 SDK 的 base64）。配置方法见 CONTRIBUTING.md「发布流程」。"
-            exit 1
+          if [ -z "$RELEASE_KEYSTORE_BASE64" ]; then
+            echo "::warning::未配置 RELEASE_KEYSTORE_BASE64，本次构建将使用 debug 签名（仅供自测）。配置方法见 CONTRIBUTING.md「发布流程」。"
           fi
-
-      # 高德检索 SDK 是专有组件，不随仓库分发（见 LICENSE），发布时从 secret 还原。
-      - name: 还原高德检索 SDK
-        env:
-          AMAP_SDK_JAR_BASE64: ${{ secrets.AMAP_SDK_JAR_BASE64 }}
-        run: |
-          mkdir -p app/libs
-          printf '%s' "$AMAP_SDK_JAR_BASE64" | base64 -d > app/libs/amap-search-9.7.1.jar
 
       # 可选：配了签名 secret 就用正式签名，否则回落到 debug 签名（见 app/build.gradle.kts）。
       - name: 还原发布签名

@@ -140,9 +140,9 @@ dependencies {
 
   // 高德检索 SDK：POI 搜索 / 逆地理编码，用「Android 平台」AppKey（绑定包名 + SHA1）。
   //
-  // 这个 jar 不随仓库分发（.gitignore 的 app/libs/*.jar），克隆后需自行从高德开放平台下载；
-  // 详见 docs/CONTRACTS.md「高德 SDK（改依赖前必读）」。
-  implementation(files("libs/amap-search-9.7.1.jar"))
+  // 走 Maven Central（Amap 官方发布的同一份 jar），仓库里不再放专有 jar ——
+  // 这样 CI / 任何 fork 都能直接构建，也不构成我们再分发闭源组件。协议见 LICENSE。
+  implementation(libs.amap.search)
 
   // libxposed API 102 — provided by LSPosed at runtime
   compileOnly(libs.libxposed.api)

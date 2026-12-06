@@ -24,6 +24,8 @@ coroutines = "1.11.0"
 serialization = "1.13.0"
 miuix = "0.9.5-rc04"
 libxposed = "102.0.0"
+# 高德检索 SDK：走 Maven Central（Amap 官方发布），仓库里不再放专有 jar
+amap = "9.7.1"
 
 # 测试
 junit = "4.13.2"
@@ -52,6 +54,9 @@ libxposed-service = { module = "io.github.libxposed:service", version.ref = "lib
 libxposed-iface = { module = "io.github.libxposed:interface", version.ref = "libxposed" }
 
 junit = { module = "junit:junit", version.ref = "junit" }
+
+# 专有组件（AMap Software License 1.0），由 Amap 自己发布到 Maven Central，见 LICENSE
+amap-search = { module = "com.amap.api:search", version.ref = "amap" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

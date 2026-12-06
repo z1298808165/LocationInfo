@@ -49,14 +49,15 @@ Bundled web assets:
 
 Proprietary components (NOT covered by the GPL grant above):
 
-- 高德地图检索 SDK (app/libs/amap-search-9.7.1.jar): proprietary, distributed by
-  高德开放平台 under the 高德开放平台服务条款
-  (https://lbs.amap.com/home/terms/). This jar is **not included in this
-  repository** and is excluded from the GPL-3.0-or-later grant; it must be
-  obtained from 高德 and used under its own license. A build that bundles it is a
-  combination of GPL-covered and proprietary code, so whoever redistributes such
-  a build is responsible for resolving that combination — removing the jar and
-  using the 高德 Web 服务 REST API instead keeps the distributed APK GPL-only.
+- 高德地图检索 SDK (`com.amap.api:search:9.7.1`): proprietary, published on Maven
+  Central by 高德开放平台 under The AMap Software License, Version 1.0
+  (http://www.amap.com/licenses/LICENSE-1.0.txt). It is resolved as a build
+  dependency and is **not distributed in this repository**; it is excluded from
+  the GPL-3.0-or-later grant and must be used under its own license. A build that
+  bundles it is a combination of GPL-covered and proprietary code, so whoever
+  redistributes such a build is responsible for resolving that combination —
+  removing the dependency and using the 高德 Web 服务 REST API instead keeps the
+  distributed APK GPL-only.
 
 Build and test tooling (not shipped in the APK):
 

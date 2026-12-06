@@ -20,13 +20,11 @@ git clone <repo>; cd LocationInfo
 # 1) 指向本机 SDK（不要提交这个文件）
 #    local.properties: sdk.dir=<你的 Android SDK 路径>
 
-# 2) 放入高德检索 SDK —— 专有组件，不随仓库分发
-#    下载后放到：app/libs/amap-search-9.7.1.jar
-#    缺这个文件主源码集编译不过，这是刻意的（避免再分发闭源 SDK）
-
-# 3) 自检
+# 2) 自检（首次会从 Maven Central 拉依赖，需要网络）
 ./gradlew spotlessCheck :app:assembleDebug
 ```
+
+> 高德检索 SDK 走 Maven Central（`com.amap.api:search`），不需要手动放 jar。
 
 ## 常用命令
 
@@ -73,7 +71,6 @@ git push origin v1.0.1   # → release.yml：格式检查 → 单测 → assembl
 
 | Secret | 必需 | 用途 |
 | --- | --- | --- |
-| `AMAP_SDK_JAR_BASE64` | **是** | 高德检索 SDK（`app/libs/amap-search-9.7.1.jar`）的 base64，CI 构建前还原 |
 | `RELEASE_KEYSTORE_BASE64` | 否 | 发布签名库 `release.jks` 的 base64；不配则回落到 debug 签名（仅供自测） |
 | `RELEASE_KEYSTORE_PASSWORD` | 否 | 签名库口令 |
 | `RELEASE_KEY_ALIAS` | 否 | key 别名 |
@@ -82,7 +79,7 @@ git push origin v1.0.1   # → release.yml：格式检查 → 单测 → assembl
 生成 base64 并复制到剪贴板：
 
 ```powershell
-[Convert]::ToBase64String([IO.File]::ReadAllBytes("app/libs/amap-search-9.7.1.jar")) | Set-Clipboard
+[Convert]::ToBase64String([IO.File]::ReadAllBytes("D:\path\to\release.jks")) | Set-Clipboard
 ```
 
 > 配了正式签名后，用户从旧 debug 签名包升级会失败（签名不一致），需要卸载重装 —— 发版前请确认签名策略。

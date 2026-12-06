@@ -54,12 +54,13 @@ adb install -r app\build\outputs\apk\release\app-release.apk
 - **不再依赖 `com.amap.api:3dmap`**：地图是 WebView + Leaflet（`ui/map/MapView.kt`），原生地图
   （原 `AmapMapView.kt`）已删除；3dmap 的 jar 有 18MB（含 32MB 原生库与样式资源），是之前 66MB 安装包的主因。
   要重新引入原生地图，需要同时把 `AmapMapView` 代码、`jniLibs` 排除项去掉，并重新评估包体。
-- `libs/amap-search-9.7.1.jar`：官方原版检索 SDK（POI / 逆地理编码，纯 Java，0 处 `loadLibrary`）。
-  以前为了让 3dmap 和它共存，曾把 `com.amap.apis.utils.core.api.AMapUtilCoreApi` / `NetProxy`
-  两个重复类裁掉；现在没有 3dmap，**直接用原版 jar，不要再裁剪**。
-  升级时替换这个 jar 即可，无需其它改动。
-- **这个 jar 不进仓库**（`.gitignore` 里 `app/libs/*.jar`）：它是高德专有 SDK，随仓库分发等于替别人再分发闭源组件。
-  克隆后自己到高德开放平台下载官方 search SDK 放到 `app/libs/amap-search-9.7.1.jar`；缺这个文件 Gradle 会直接报错。
+- `com.amap.api:search:9.7.1`（Maven Central）：官方原版检索 SDK（POI / 逆地理编码，纯 Java，
+  0 处 `loadLibrary`）。以前为了让 3dmap 和它共存，曾把 `com.amap.apis.utils.core.api.AMapUtilCoreApi` /
+  `NetProxy` 两个重复类裁掉；现在没有 3dmap，**直接用官方原版依赖，不要再裁剪**。升级只改
+  `gradle/libs.versions.toml` 里的 `amap` 版本号。
+- **不再把专有 jar 放进仓库**：以前是 `app/libs/amap-search-9.7.1.jar`，但 GitHub Actions 的 secret 有
+  48KB 上限、装不下 778KB 的 jar，而且随仓库分发等于替别人再分发闭源组件。现在走 Maven Central
+  （Amap 官方自己发布的同一份 jar），任何 fork 都能直接构建，协议见 [`LICENSE`](../LICENSE)。
 
 ## 开源协议
 

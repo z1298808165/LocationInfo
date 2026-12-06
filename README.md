@@ -171,7 +171,6 @@ gradle/            wrapper + libs.versions.toml（版本目录）
 
 ```powershell
 # 需要 JDK 21、Android SDK（platform 37.2、build-tools 36）
-# 首次构建前：把高德检索 SDK 放到 app/libs/amap-search-9.7.1.jar（仓库不跟踪这个专有 jar）
 ./gradlew spotlessApply                 # 自动格式化（提交前必跑）
 ./gradlew :app:assembleDebug            # 模块 APK → app/build/outputs/apk/debug/app-debug.apk
 ./gradlew :probe:assembleDebug          # 测试探针 APK（可选）
