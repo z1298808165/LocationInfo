@@ -20,6 +20,7 @@ app/src/main/java/com/locationinfo/app
 ├── service/     前台服务：1 Hz 推进路径、发布 tick、Mock Provider
 ├── ui/          Compose + MIUIX 界面（screens / components / map）
 ├── xposed/      注入侧：ModuleEntry → HookInstaller → hooks/*，ModuleState 为状态源
+│                 hooks/stealth 是「环境隐藏」面（栈帧 / 类 / 路径 / shell / /proc / 包列表 / 系统信号）
 └── control/     外部广播控制（默认关闭）
 ```
 
@@ -44,6 +45,9 @@ UI 修改
 - **按应用覆盖**：`AppConfig.scope.overrides[pkg]`（`AppOverride`）里的开关与模板优先于全局。
 - **目标包名**用 `processName.substringBefore(':')` 推导，不能用 `PackageLoadedParam.packageName`。
 - 没有 tick（服务没跑）时，`fixFor()` 回退到 `config.location` 的固定坐标。
+- **环境隐藏是内置常开的**：`hooks/stealth` 在 `onPackageReady` 装固定 57 条 Hook（栈帧 / 路径 / `/proc` /
+  shell / 包列表 / 系统信号），没有配置项、没有开关，也不看 `simulationEnabled`；`Class.forName` 与
+  `ClassLoader.loadClass` 永不 Hook（会让加固壳崩）。
 
 ## UI 结构
 

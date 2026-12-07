@@ -16,4 +16,7 @@ enum class HookSurface(val id: String, val feature: SimFeature?) {
   BLE("ble", SimFeature.BLE),
   NFC("nfc", SimFeature.NFC),
   VENDOR("vendor", SimFeature.LOCATION),
+
+  /** 环境隐藏：不产出模拟数据，只清洗「被 hook / 被注入」的证据（见 StealthHooks）。 */
+  STEALTH("stealth", null),
 }

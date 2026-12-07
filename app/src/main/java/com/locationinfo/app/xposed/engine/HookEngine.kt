@@ -1,5 +1,6 @@
 package com.locationinfo.app.xposed.engine
 
+import com.locationinfo.app.BuildConfig
 import com.locationinfo.app.core.model.RunMode
 import com.locationinfo.app.xposed.HookContext
 import com.locationinfo.app.xposed.ModuleState
@@ -80,12 +81,14 @@ object HookPolicies {
   /**
    * - 不 hook 自己（管理端进程）；
    * - system_server 只在「系统 Hook」模式安装；
+   * - 环境隐藏只在应用进程安装：system_server 里没有意义，反而会拦住系统自身的 su / 包查询。
    * - 其余情况在注入进程里一律安装，运行期再由各 handler 判断是否生效。
    */
   private val rules: List<(HookContext, HookSurface) -> Boolean> =
       listOf(
-          { ctx, _ -> ctx.packageName != "com.locationinfo.app" },
+          { ctx, _ -> ctx.packageName != BuildConfig.APPLICATION_ID },
           { ctx, _ -> !ctx.isSystemServer || ModuleState.config.mode == RunMode.SYSTEM_HOOK },
+          { ctx, surface -> surface != HookSurface.STEALTH || !ctx.isSystemServer },
       )
 
   fun allow(ctx: HookContext, surface: HookSurface): Boolean = rules.all { it(ctx, surface) }

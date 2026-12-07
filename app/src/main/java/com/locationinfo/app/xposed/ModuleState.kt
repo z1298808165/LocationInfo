@@ -19,9 +19,8 @@ import com.locationinfo.app.xposed.util.XLog
  *
  * Two channels are used:
  * - LSPosed remote preferences (initial snapshot, works in every injected process)
- * - the manager's read-only [com.locationinfo.app.data.ConfigProvider] (periodic pull, because
- *   remote preference change notifications are not delivered to already running processes on every
- *   ROM)
+ * - the manager's read-only snapshot socket [SnapshotClient] (periodic pull, because remote
+ *   preference change notifications are not delivered to already running processes on every ROM)
  *
  * Hooks only ever read [config] / [tick]; reading them triggers a throttled refresh so toggling a
  * feature in the manager takes effect within a second without restarting the target app.

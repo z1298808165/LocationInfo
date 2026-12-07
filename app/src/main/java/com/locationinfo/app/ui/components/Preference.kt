@@ -41,6 +41,7 @@ fun PreferenceGroup(
   SectionCard(modifier = modifier.padding(horizontal = Metrics.pageMargin), content = content)
 }
 
+/** 行间分割线：左侧缩进与行文字对齐（官方 Preference 列表本身不画线，需要时由页面插入）。 */
 /** 行首图标（MIUIX 符号版）：同一个页面里不要有两行用同一个图标，符号库按语义挑。 */
 @Composable
 fun PrefSymbol(symbol: VariableSymbol, tint: Color = MiuixTheme.colorScheme.onBackground) {

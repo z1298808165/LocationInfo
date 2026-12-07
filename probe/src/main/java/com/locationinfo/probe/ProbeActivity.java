@@ -117,6 +117,8 @@ public class ProbeActivity extends android.app.Activity {
       probeWifi();
       probeBluetooth();
       probeNfc();
+      // 环境隐藏的验收：关/开模块的「环境隐藏」各跑一次，DETECT verdict 应从 dirty(N) 变成 clean
+      DetectionProbe.run(this, this::line);
     } catch (Throwable t) {
       Log.e(TAG, "run failed", t);
     }
@@ -131,9 +133,19 @@ public class ProbeActivity extends android.app.Activity {
         3200);
   }
 
+  /**
+   * 打一行结果：logcat 永远打（任何线程），TextView 只在主线程碰。
+   *
+   * <p>NFC 的 onTagDiscovered 来自 binder 线程，直接 append 会抛 CalledFromWrongThreadException （日志里表现为
+   * `nfcTag ERR CalledFromWrongThreadException`），那不是功能失败，别被它误导。
+   */
   private void line(String text) {
     Log.i(TAG, text);
-    output.append(text + "\n");
+    if (Looper.myLooper() == Looper.getMainLooper()) {
+      output.append(text + "\n");
+    } else {
+      runOnUiThread(() -> output.append(text + "\n"));
+    }
   }
 
   // ---------------------------------------------------------------- location
@@ -463,19 +475,34 @@ public class ProbeActivity extends android.app.Activity {
         }
         bt.put("bonded", bonded);
         BluetoothLeScanner scanner = adapter.getBluetoothLeScanner();
+        bt.put("scanner", scanner != null);
+        line("ble scanner=" + (scanner != null));
         if (scanner != null) {
           final JSONArray found = new JSONArray();
           ScanCallback cb =
               new ScanCallback() {
                 @Override
                 public void onScanResult(int type, ScanResult result) {
-                  found.put(
-                      String.valueOf(result.getDevice().getName())
-                          + "|"
-                          + result.getDevice().getAddress());
+                  try {
+                    String entry =
+                        String.valueOf(result.getDevice().getName())
+                            + "|"
+                            + result.getDevice().getAddress()
+                            + "|"
+                            + result.getRssi();
+                    found.put(entry);
+                    line("bleHit " + entry);
+                  } catch (Throwable t) {
+                    line("bleHit ERR " + t);
+                  }
                 }
               };
-          scanner.startScan(cb);
+          try {
+            scanner.startScan(cb);
+            line("ble startScan ok");
+          } catch (Throwable t) {
+            line("ble startScan ERR " + t);
+          }
           handler.postDelayed(
               () -> {
                 try {
@@ -504,12 +531,91 @@ public class ProbeActivity extends android.app.Activity {
       nfc.put("adapter", adapter != null);
       if (adapter != null) {
         nfc.put("enabled", adapter.isEnabled());
-        nfc.put("readerMode", NfcAdapter.getDefaultAdapter(this) != null);
+        nfc.put("readerMode", adapter.isEnabled());
       }
       report.put("nfc", nfc);
       line("nfc " + nfc);
+      if (adapter != null && adapter.isEnabled()) {
+        probeNfcTagRead(adapter);
+      }
     } catch (Throwable t) {
       line("nfc ERR " + t);
     }
+  }
+
+  /**
+   * 真正验证「标签注入」：开一个 Reader Mode 会话，把 onTagDiscovered 收到的 Tag 打出来。
+   *
+   * <p>只查 adapter 状态是没用的 —— 模块的 NFC 模拟是在 enableReaderMode 会话里回调 onTagDiscovered 投递合成
+   * Tag，必须走到这条路径才能证明生效。
+   */
+  private void probeNfcTagRead(NfcAdapter adapter) {
+    final JSONArray tags = new JSONArray();
+    NfcAdapter.ReaderCallback callback =
+        new NfcAdapter.ReaderCallback() {
+          @Override
+          public void onTagDiscovered(android.nfc.Tag tag) {
+            try {
+              String entry = "tag=" + tag + "|tech=" + String.join(",", tag.getTechList());
+              tags.put(entry);
+              line("nfcTag " + entry);
+            } catch (Throwable t) {
+              line("nfcTag ERR " + t);
+            }
+          }
+        };
+    try {
+      adapter.enableReaderMode(
+          this,
+          callback,
+          NfcAdapter.FLAG_READER_NFC_A
+              | NfcAdapter.FLAG_READER_NFC_B
+              | NfcAdapter.FLAG_READER_NFC_F
+              | NfcAdapter.FLAG_READER_NFC_V
+              | NfcAdapter.FLAG_READER_SKIP_NDEF_CHECK,
+          null);
+      line("nfc readerMode enabled");
+    } catch (Throwable t) {
+      line("nfc readerMode ERR " + t);
+      return;
+    }
+    handler.postDelayed(
+        () -> {
+          try {
+            adapter.disableReaderMode(this);
+          } catch (Throwable ignored) {
+          }
+          try {
+            report.put("nfcTags", tags);
+          } catch (Throwable ignored) {
+          }
+          line("nfcTags " + tags);
+        },
+        5000);
+  }
+
+  /** `Tag.getUid()` 在 compileSdk 37 的 android.jar 里不可见，用反射取（真机上一定有）。 */
+  private static byte[] tagUid(android.nfc.Tag tag) {
+    try {
+      Object uid = android.nfc.Tag.class.getMethod("getUid").invoke(tag);
+      if (uid instanceof byte[]) return (byte[]) uid;
+    } catch (Throwable ignored) {
+    }
+    try {
+      Object uid = android.nfc.Tag.class.getMethod("getUidBytes").invoke(tag);
+      if (uid instanceof byte[]) return (byte[]) uid;
+    } catch (Throwable ignored) {
+    }
+    return null;
+  }
+
+  private static String hex(byte[] bytes) {
+    if (bytes == null) return "";
+    StringBuilder sb = new StringBuilder(bytes.length * 2);
+    for (byte b : bytes) {
+      sb.append(Character.forDigit((b >> 4) & 0xF, 16));
+      sb.append(Character.forDigit(b & 0xF, 16));
+    }
+    return sb.toString();
   }
 }

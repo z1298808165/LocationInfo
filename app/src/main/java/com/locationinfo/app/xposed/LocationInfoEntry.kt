@@ -1,6 +1,7 @@
 package com.locationinfo.app.xposed
 
 import android.util.Log
+import com.locationinfo.app.BuildConfig
 import com.locationinfo.app.core.model.ConfigKeys
 import com.locationinfo.app.xposed.util.HiddenApi
 import com.locationinfo.app.xposed.util.XLog
@@ -68,8 +69,25 @@ class LocationInfoEntry : XposedModule() {
   }
 
   override fun onPackageReady(param: PackageReadyParam) {
-    // Some vendor SDKs load their location classes lazily after Application.onCreate; a second
-    // pass picks those up. Hooks already installed are skipped by id inside HookContext.
+    // 环境隐藏面延后到这里装（加固壳的启动期自校验已经跑完），每个进程只装一次。
+    // 参考实现：coolapk-purifier 也是在 onPackageReady 才 hook，且只 hook 宿主自己的类。
+    val targetPackage = processName.substringBefore(':').ifBlank { param.packageName }
+    if (!stealthInstalled.compareAndSet(false, true)) return
+    if (targetPackage == BuildConfig.APPLICATION_ID || targetPackage == "android") return
+    try {
+      val context =
+          HookContext(
+              module = this,
+              classLoader = param.classLoader,
+              packageName = targetPackage,
+              processName = processName.ifBlank { param.packageName },
+              isSystemServer = false,
+          )
+      HookInstaller.installStealth(context)
+    } catch (t: Throwable) {
+      stealthInstalled.set(false)
+      XLog.w(TAG, "stealth install in onPackageReady failed for $targetPackage", t)
+    }
     XLog.d(TAG, "package ready: ${param.packageName}")
   }
 
@@ -96,5 +114,8 @@ class LocationInfoEntry : XposedModule() {
 
   companion object {
     const val TAG = "LocationInfo"
+
+    /** 环境隐藏面每个进程只装一次（`onPackageReady` 可能对多包进程回调多次）。 */
+    private val stealthInstalled = java.util.concurrent.atomic.AtomicBoolean(false)
   }
 }

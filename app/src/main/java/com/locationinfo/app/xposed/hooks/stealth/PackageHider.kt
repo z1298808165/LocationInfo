@@ -1,0 +1,138 @@
+package com.locationinfo.app.xposed.hooks.stealth
+
+import android.app.ActivityManager
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageInfo
+import android.content.pm.PackageManager
+import android.content.pm.ResolveInfo
+import com.locationinfo.app.BuildConfig
+import com.locationinfo.app.xposed.engine.HookPlan
+import io.github.libxposed.api.XposedInterface
+
+/**
+ * 包列表 / 运行进程隐藏。
+ *
+ * 模块本身是一个「正常安装的应用」，管理端能查到、桌面能看到，目标应用只要枚举一遍包就知道 设备上装了 `com.locationinfo.app`，再配合注入进程的痕迹就能判定「被这个模块
+ * hook 了」。 同理，`com.topjohnwu.magisk` / `org.lsposed.manager` 在包列表里出现也是 root / LSPosed 指纹。
+ *
+ * 覆盖点（都挂在具体实现类 `ApplicationPackageManager` 上——抽象类 `PackageManager` 的方法会被 实现类覆盖，挂抽象类拦不到）：
+ * - `getPackageInfo` / `getApplicationInfo` → 隐藏包直接抛 `NameNotFoundException`；
+ * - `getInstalledPackages` / `getInstalledApplications` / `queryIntentActivities` → 从结果里摘掉隐藏包；
+ * - `ActivityManager.getRunningAppProcesses` / `getRunningServices` → 摘掉本模块自己的进程。
+ */
+internal object PackageHider {
+
+  /** 需要隐藏的包：本模块 + 常见的 root / Xposed 管理端。 */
+  private val HIDDEN_PACKAGES =
+      arrayOf(
+          BuildConfig.APPLICATION_ID,
+          "org.lsposed.manager",
+          "de.robv.android.xposed.installer",
+          "com.topjohnwu.magisk",
+          "io.github.vvb2060.magisk",
+          "me.weishu.kernelsu",
+          "com.rifsxd.ksunext",
+          "com.saurik.substrate",
+          "com.elderdrivers.riru.edxp.manager",
+          "org.meowcat.edxposed.manager",
+      )
+
+  fun declare(plan: HookPlan) {
+    val pm = "android.app.ApplicationPackageManager"
+    plan.on(pm, "getPackageInfo", "pkg.info") { chain -> onQuery(chain) }
+    plan.on(pm, "getApplicationInfo", "pkg.appInfo") { chain -> onQuery(chain) }
+    plan.on(pm, "getInstalledPackages", "pkg.installedPackages") { chain -> onList(chain) }
+    plan.on(pm, "getInstalledApplications", "pkg.installedApplications") { chain -> onList(chain) }
+    // 四个 query* 是同一检测面的不同入口（只拦 activities 会被 services / receivers 绕过）
+    plan.on(pm, "queryIntentActivities", "pkg.queryActivities") { chain -> onList(chain) }
+    plan.on(pm, "queryIntentServices", "pkg.queryServices") { chain -> onList(chain) }
+    plan.on(pm, "queryBroadcastReceivers", "pkg.queryReceivers") { chain -> onList(chain) }
+    plan.on(pm, "queryIntentContentProviders", "pkg.queryProviders") { chain -> onList(chain) }
+
+    val am = "android.app.ActivityManager"
+    plan.on(am, "getRunningAppProcesses", "pkg.runningProcesses") { chain -> onList(chain) }
+    plan.on(am, "getRunningServices", "pkg.runningServices") { chain -> onList(chain) }
+  }
+
+  /** 单包查询：命中隐藏包就是「没装」。 */
+  private fun onQuery(chain: XposedInterface.Chain): Any? {
+    if (!Stealth.packages()) return chain.proceed()
+    val args = chain.args
+    val pkg = if (args.size > 0) args.get(0) as? String else null
+    if (pkg != null && isHidden(pkg)) throw PackageManager.NameNotFoundException(pkg)
+    return chain.proceed()
+  }
+
+  /** 预热：安装 Hook 前把过滤逻辑与元素类型判断跑一遍。 */
+  fun warm() {
+    isHidden("com.locationinfo.app")
+    isHidden("com.topjohnwu.magisk")
+    isHidden("com.tencent.mm")
+  }
+
+  /**
+   * 列表查询：过滤掉隐藏包；类型判断按元素实际类型走。
+   *
+   * 先扫一遍确认「真的有要隐藏的包」再建新列表：启动器 / 桌面每帧都会调 `queryIntentActivities`， 绝大多数调用一个都命不中，这一步省掉一次 `ArrayList`
+   * 分配 + 全量拷贝（200 个元素约 1µs，但调用频率高）。
+   */
+  private fun onList(chain: XposedInterface.Chain): Any? {
+    val raw = chain.proceed()
+    if (!Stealth.packages()) return raw
+    val list = raw as? List<*> ?: return raw
+    val size = list.size
+    if (size == 0) return raw
+    var hits = false
+    for (i in 0 until size) {
+      val pkg = packageOf(list.get(i))
+      if (pkg != null && isHidden(pkg)) {
+        hits = true
+        break
+      }
+    }
+    if (!hits) return raw
+    val kept = ArrayList<Any?>(size)
+    for (i in 0 until size) {
+      val item = list.get(i)
+      val pkg = packageOf(item)
+      if (pkg == null || !isHidden(pkg)) kept.add(item)
+    }
+    return kept
+  }
+
+  private fun packageOf(item: Any?): String? =
+      when (item) {
+        null -> null
+        is PackageInfo -> item.packageName
+        is ApplicationInfo -> item.packageName
+        is ResolveInfo ->
+            item.activityInfo?.packageName
+                ?: item.serviceInfo?.packageName
+                ?: item.providerInfo?.packageName
+        is ActivityManager.RunningAppProcessInfo -> Matches.beforeFirst(item.processName, ':')
+        is ActivityManager.RunningServiceInfo -> {
+          val service = item.service
+          if (service != null) service.packageName
+          else {
+            val process = item.process
+            if (process != null) Matches.beforeFirst(process, ':') else null
+          }
+        }
+        else -> null
+      }
+
+  /** [pkg] 是否属于要隐藏的包（含其子包，例如 `com.locationinfo.app:remote` 这种被剥掉后缀前的形态）。 */
+  fun isHidden(pkg: String?): Boolean {
+    if (pkg == null || pkg.isEmpty()) return false
+    for (i in HIDDEN_PACKAGES.indices) {
+      val hidden = HIDDEN_PACKAGES[i]
+      if (pkg == hidden) return true
+      if (
+          Matches.startsWith(pkg, hidden) && pkg.length > hidden.length && pkg[hidden.length] == '.'
+      ) {
+        return true
+      }
+    }
+    return false
+  }
+}

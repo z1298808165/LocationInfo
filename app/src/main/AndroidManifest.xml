@@ -90,12 +90,5 @@
                 <action android:name="com.locationinfo.app.action.APPLY_CONFIG" />
             </intent-filter>
         </receiver>
-
-        <!-- Read-only snapshot channel for injected processes (see ModuleState). -->
-        <provider
-            android:name=".data.ConfigProvider"
-            android:authorities="com.locationinfo.app.config"
-            android:exported="true"
-            android:grantUriPermissions="false" />
     </application>
 </manifest>

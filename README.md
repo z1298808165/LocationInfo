@@ -28,6 +28,7 @@ LocationInfo 是一个 LSPosed 模块（libxposed API 102）：管理端用 Comp
 - **📶 Wi-Fi 模拟** —— 虚拟热点模板、**一键把本机真实 Wi-Fi（含当前连接）扫成模板**、多模板切换、扫描结果注入、连接信息（SSID / BSSID / RSSI / IP）模拟。
 - **🔵 蓝牙模拟** —— 已配对设备列表、BLE 扫描结果注入（含真实广播字节构造）。
 - **🏷 NFC 模拟** —— Reader Mode 标签注入、NDEF 记录（文本 / URI / 原始），`Tag` / `Ndef` 读取兜底。
+- **🕶 环境隐藏（反检测，内置常开）** —— 不需要任何开关，注入进程里自动接管：清洗调用栈里的 Xposed / LSPosed / 本模块帧、`File.exists` 路径探测（su / Magisk / Xposed / Frida / 本模块目录）、`Runtime.exec` 里的 `su` / `getprop` / `pm list` / 挂载表、`/proc/self/{maps,smaps,mounts,mountinfo}` 与 `TracerPid`、包列表与运行进程、`mock_location` 与 AppOps 模拟位置标记、调试器与构建指纹（`test-keys` / 模拟器型号）。刻意**不 Hook `Class.forName`**（加固壳的类加载走它，挂上 Hook 会让酷安这类应用启动即崩），Hook 也延后到应用就绪后才安装。原生层扫描（易盾 / 360 加固）仍需 LSPosed「隐藏」+ Shamiko 配合。
 - **🎛 按应用独立配置** —— 每个应用单独开关五项能力，并各自指定定位点、基站模板、Wi-Fi 场景、蓝牙场景、NFC 标签与坐标系；不设置就跟随全局。
 - **🚀 不依赖管理端常驻** —— 配置写在 LSPosed 远程偏好里，目标应用启动时自己读取并生效；管理端被杀掉、甚至从没打开过都不影响。
 - **🧊 玻璃界面** —— 玻璃顶栏 + 居中悬浮玻璃导航栏，滚动内容实时模糊（Miuix `Backdrop`），导航栏材质为 HyperOS 4 柔光玻璃（`GlassStyles.BionicMediumNormal`）。模糊需要 Android 13+（AGSL），低版本自动退化为不透明玻璃表面。

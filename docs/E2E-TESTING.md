@@ -42,6 +42,70 @@ python tools/e2e/run_e2e.py --serial emulator-5556
 `requestLocationUpdates`(listener 连续回调) · `requestLocationUpdates`(PendingIntent) ·
 passive provider · `GnssStatus` 卫星回调 · `NMEA` 监听 · `getAllProviders/isProviderEnabled/getBestProvider`
 
+## 环境隐藏验收（DETECT）
+
+`probe` 里的 `DetectionProbe` 每次启动都会跑一遍**目标应用最常见的反注入 / 反 root / 反模拟位置检查**，
+每项输出一行 `DETECT <key>=<value>`：
+
+- `clean` / `absent` / 干净的真实值 = 不会被判定为异常；
+- 以 `!` 开头 = 命中（真实应用会认为设备被改过）；
+- `ERR:xxx` = 检查本身失败。
+
+复现步骤（在已经装好模块、probe 已在作用域里的设备上）：
+
+```powershell
+# 1. 关掉「环境隐藏」，跑一次基线
+adb shell am force-stop com.locationinfo.probe
+adb shell monkey -p com.locationinfo.probe -c android.intent.category.LAUNCHER 1
+adb logcat -s LIProbe:I | Select-String "DETECT"
+
+# 2. 打开「更多 → 检测对抗 → 环境隐藏」，重跑，逐项对比
+```
+
+最近一次结果（`emulator-5556`，Android 15 x86_64 + KernelSU + LSPosed，构建指纹 `userdebug / dev-keys`）：
+
+| 检查项 | 关闭环境隐藏 | 打开环境隐藏 |
+|---|---|---|
+| `stack`（栈帧里的框架 / 模块帧） | clean | clean |
+| `forName`（`Class.forName` 探测 XposedBridge / XC_MethodHook / libxposed） | **!FOUND(3)** | !FOUND(3) ⚠️ 见下 |
+| `resource`（`XposedBridge.jar` 等资源） | absent | absent |
+| `suPaths`（`/system/xbin/su`、`/data/adb/*`） | absent | absent |
+| `shellWhichSu` | clean | clean |
+| `shellGetpropTags` | **!dev-keys** | clean(release-keys) |
+| `shellGetpropDebuggable` | **!空输出** | clean(0) |
+| `shellPmList` | **!FOUND(含本模块)** | clean(lines=0) |
+| `shellPmListGrep` | **!FOUND(magisk + 本模块)** | clean(lines=0) |
+| `pmGetPackageInfo`（本模块是否可见） | **!visible** | !visible ⚠️ 见下 |
+| `pmInstalledPackages` | **!listed** | absent |
+| `maps`（`/proc/self/maps` 里的 so / dex） | **!FOUND** | clean |
+| `mounts` / `shellMounts`（挂载表里的 magisk / 本模块） | clean¹ | clean¹ |
+| `procStatus`（TracerPid） | clean | clean |
+| `mockSetting` / `appOpsMock` | clean | clean |
+| `debugger` | clean | clean |
+| `buildTags` / `buildType` | **!dev-keys / !userdebug** | clean(release-keys) / clean(user) |
+| `device`（型号 / 硬件） | sdk_gphone64_x86_64 / ranchu | 23013RK75C / mt6895 |
+| **verdict** | **dirty(10)**（旧口径，含 5 项不计分项） | **dirty(1)** / `counted=14` |
+
+> 2026-12-07 起环境隐藏**内置常开、无开关**（约 65 条 Hook：栈帧 / 路径 / `/proc` / shell / 包列表 / 系统信号，
+> 永不 Hook `Class.forName`）。真机按这套策略跑 `probe`：**`verdict=dirty(1)` / `counted=14`** —— 只剩
+> `pmGetPackageInfo`（该 LSPosed 分支吞 hooker 异常，要靠 HMA / 内核级隐藏）。`DETECT forName` 为 `absent`：
+> 这类进程里本来就没有 legacy bridge，不 Hook 也不影响判定。
+>
+> 计数口径：`resource` / `suPaths` / `shellWhichSu` / `shellGetpropTags` / `shellGetpropDebuggable` 这 5 项
+> 在**未注入**的普通设备上也恒为 clean（release 设备本来就是 release-keys、无 su、无 XposedBridge.jar），
+> 不具备区分度，只打印、不计入 verdict（`counted=14` 即参与计分的项数）。
+
+⚠️ `pmGetPackageInfo` 仍为 `!visible` 是因为**该 LSPosed 分支会吞掉 hooker 抛出的异常**
+（日志里是 `ProtectiveHooker: Exception in hooker`），异常到不了调用方；标准 LSPosed 上它会正常抛
+`NameNotFoundException`。彻底隐藏这条证据需要 LSPosed「隐藏」+ Shamiko / HMA，
+细节见 [`CONTRACTS.md` 的环境隐藏一节](CONTRACTS.md)。
+
+¹ 本机（KernelSU + Android 15 模拟器）的挂载表里**本来就没有** magisk / lspd 条目，所以这两项在设备上看不出前后差异；
+清洗规则本身由 `ProcFilterTest` 的 5 条断言锁定（`magisk`/`/data/adb`/本模块目录必须删、普通挂载必须留）。
+
+同时验证过：环境隐藏打开时定位通道不受影响（`lastKnown` / `gnss` / `update` / `stream` 仍是模拟值），
+且从界面开关切换后**无需重启目标应用**——下一进程读到 `active=false/true` 立即改变行为。
+
 ## 最近一次结果
 
 **9 个场景 / 101 条断言，全部通过**（emulator-5556，Android 15 + LSPosed，含一次重启验证 system_server 注入）。
@@ -63,3 +127,29 @@ passive provider · `GnssStatus` 卫星回调 · `NMEA` 监听 · `getAllProvide
 
 - 真实 NFC 标签交互（模拟器无 NFC 硬件）；
 - 真实三方 App（微信/钉钉/小程序）——通道已由 probe 覆盖，具体 App 需手动加入作用域。
+
+## 全场景回归（2026-12-07，真机 Redmi duchamp / Android 16 / KernelSU / LSPosed）
+
+一次性把「定位 + GNSS + Wi-Fi + BLE + NFC + 基站」全打开后跑的矩阵（配置见 `build/apk-analysis/all-scenarios.xml` 的生成脚本，
+不进仓库）。全部通过；`pid` 全程未变，说明是同一进程内生效而不是重启生效。
+
+| 场景 | 期望 | 实测 |
+|---|---|---|
+| 模块注入 | `hooks installed (methods=107)` + `stealth hooks installed (methods=65)` | 均有，`config applied: loc=31.2304,121.4737 wifi=true ble=true nfc=true cell=true` |
+| `getLastKnownLocation`（gps/network/fused） | 配置坐标，`mock=false` | `{"gps":{"lat":31.2304,"lon":121.4737,"acc":5,"alt":45,"mock":false}}` |
+| `requestLocationUpdates` 持续回调 | 1 Hz 投递配置坐标 | `update {"lat":31.2304,"lon":121.4737,"acc":5}` |
+| passive provider | 同上 | `passive {"lat":31.2304,"lon":121.4737}` |
+| `getCurrentLocation` | 同上 | `currentLocation {"lat":31.2304,"lon":121.4737}` |
+| GNSS 卫星 | 配置颗数 | `gnss {"satellites":18}` |
+| Wi-Fi 扫描 | 只有模板里的 AP | `scanCount:2 ["MyHome\|02:00:00:00:00:01\|-50","Office-5G\|02:00:00:00:00:02\|..."]` |
+| BLE 已配对 | 模板里的 bonded 设备 | `bonded:["Mi Band 8\|C8:0F:10:00:00:01"]` |
+| BLE 扫描 | 每 1.5 s 两台设备、RSSI 抖动 | `bleHit Mi Band 8\|C8:0F:10:00:00:01\|-53` / `bleHit AirTag-X\|D0:00:00:00:00:02\|-73`（下一轮 -56 / -70） |
+| NFC Reader Mode | 每 1.2 s 投递模板 Tag | `nfcTag tag=TAG: Tech [android.nfc.tech.Ndef, android.nfc.tech.NfcA]` |
+| 基站 | 服务小区 + 邻区、`mcc=460`、信号强度来自模板 | `cells 2 [CellInfoLte{mRegistered=YES ... mMcc=460 ... rsrp=-80}, CellInfoLte{mRegistered=NO ...}]` |
+| 配置热更新 | 不重启目标进程即可换坐标 | 改配置后同一 `pid` 的 `passive` 从 `31.2304` 变 `39.9087`，日志 `config applied: loc=39.9087,116.3975` |
+| 隐身（同一进程） | `verdict=dirty(1) / counted=14` | 全项 clean，仅 `pmGetPackageInfo=!visible`（该 LSPosed 分支吞异常，已知） |
+| 酷安（易盾加固） | 连续 3 次启动存活 | 3/3 存活（`pid` 22729 / 23062 / 23280） |
+| QQ | 主进程 + `:MSF` 正常 | 均存活 |
+
+已知非缺陷现象：probe 的 NFC 回调来自 binder 线程，旧版 `line()` 直接 append 会打一条
+`nfcTag ERR CalledFromWrongThreadException`；已改成主线程投递，这条不再出现。

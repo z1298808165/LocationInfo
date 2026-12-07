@@ -302,7 +302,7 @@ Hook 侧统一通过 `ModuleState.featureEnabled(SimFeature.X, pkg)` 与
 | 开关行 | 官方 `SwitchPreference(title, summary, checked, onCheckedChange)`（**点整行即切换**，不是只点开关） |
 | 可点击 / 进二级页 | 官方 `ArrowPreference(title, summary, startAction, endActions, onClick)` |
 | 多选一（模板 / 档位） | 官方 `OverlayDropdownPreference(items, selectedIndex, title, onSelectedIndexChange)` |
-| 行间分割线 | `PreferenceDivider()`（左侧缩进 `PreferenceRowInset`，与行文字对齐） |
+| 行间分割线 | 官方 `HorizontalDivider(Modifier.padding(start = PreferenceRowInset))`（左侧缩进 `PreferenceRowInset`，与行文字对齐） |
 | 只读键值行 | `InfoPreference(title, value, valueColor)` |
 | 分组脚注 | `PreferenceHint(text)` |
 | 纯说明行（标题 + 摘要、不可点） | 官方 `BasicComponent(title, summary)` |
@@ -310,7 +310,7 @@ Hook 侧统一通过 `ModuleState.featureEnabled(SimFeature.X, pkg)` 与
 约定：
 
 - **行内边距用组件默认值（16dp）**，不要再传 `Metrics.rowPaddingH`（20dp），否则行文字与分割线错位。
-- 行与行之间放 `PreferenceDivider()`；卡片外边距仍用 `Metrics.pageMargin`。
+- 行与行之间放官方 `HorizontalDivider`（缩进 `PreferenceRowInset`）；卡片外边距仍用 `Metrics.pageMargin`。
 - 设置项**只留名称**，不写解释性 summary（2026-12 起）：`SwitchPreference` / `ArrowPreference` /
   `OverlayDropdownPreference` 都不传 `summary`；只有承载数据的行（热点 BSSID、模板名 + 运行状态）保留副行。
 - 分组标题（`SectionTitle` → `SmallTitle`）左对齐行文字（`pageMargin + PreferenceRowInset` = 32dp），
@@ -697,10 +697,75 @@ MapView(
 6. `core/` 层的纯逻辑改动要补 JVM 单测（参考 `app/src/test/.../core/geo/GeoTest.kt`）。
 
 ## 能力解耦（2026-12-06）
-
 - **定位模拟与路径模拟是两个独立功能**：`config.playing` 只管定位，`config.route.playing` 只管路径。
   `SimulationService.tick()` 只有在 `route.playing`（或摇杆激活）时才推进 `RouteEngine`；
   只开定位时 `LocationFix` 固定为 `config.location`，不会因为存在路线模板就自己跑起来。
 - **各能力开关互不牵连**：`ModuleState.featureEnabled()` 只有 `SimFeature.LOCATION` 受「开始模拟」总开关
   （`config.simulationEnabled`）约束；Wi-Fi / 蓝牙 / 基站 / NFC 只看各自的 `enabled`，
   不应该出现「打开 Wi-Fi 开关却什么都不发生」。
+
+## 环境隐藏（反检测，内置常开 / 无开关）
+
+环境隐藏在注入进程里**始终生效**：没有总开关、没有分组开关、也不按应用区分 —— 用户不需要判断
+"这个应用要不要开"。对应实现见 `app/src/main/java/com/locationinfo/app/xposed/hooks/stealth/StealthHooks.kt`。
+
+固定策略（每个注入进程都装这几组；约 65 条 Hook，精确值以日志 `stealth hooks installed (methods=…)` 为准 —— 少数重载取决于 ROM）：
+
+| 子模块 | 接管 |
+| --- | --- |
+| `StackCleaner` | `Throwable/Thread.getStackTrace` 里的 Xposed / LSPosed / 本模块栈帧 |
+| `PathGuard` | `File.exists/isFile/isDirectory/canRead/length/listFiles` 对 su / Magisk / Xposed / Frida / 本模块目录的探测 |
+| `ProcFilter` | `/proc/self/{maps,smaps,mounts,mountinfo}` 删行清洗 + `/proc/self/status` 的 TracerPid |
+| `ShellGuard` | `Runtime.exec` / `ProcessBuilder` 里的 su、getprop、`pm list packages`、挂载表查询 |
+| `PackageHider` | 包列表 / 应用信息 / 运行进程里的本模块与 root、Xposed 管理端 |
+| `HiddenSignals` | `mock_location`、AppOps、`Debug.isDebuggerConnected`、`SystemProperties.get` |
+| `EnvFingerprint` | `Build.TAGS/TYPE` 与模拟器型号（一次性静态改写） |
+
+**逐面覆盖（对称性检查用）**
+
+| 检测面 | 已接管 |
+|---|---|
+| 栈 | `Throwable.getStackTrace`、`Thread.getStackTrace` |
+| 文件存在性 / 目录列举 | `File.exists/isFile/isDirectory/canRead/canExecute/length`、`listFiles()`、`list()`（含 `FilenameFilter` 重载） |
+| `/proc` 伪文件 | `maps` / `smaps` / `status` / `mounts` / `mountinfo`（按**后缀**匹配，所以 `/proc/self/task/<tid>/…` 同样生效） |
+| Shell | `Runtime.exec`、`ProcessBuilder.start`（`su` / `getprop` / `pm list packages` / 挂载表查询） |
+| 包可见性 | `getPackageInfo`、`getApplicationInfo`、`getInstalledPackages`、`getInstalledApplications`、`queryIntentActivities`、`queryIntentServices`、`queryBroadcastReceivers`、`queryIntentContentProviders`、`getRunningAppProcesses`、`getRunningServices` |
+| 系统信号 | `Settings.Secure` 的 `getString/getStringForUser/getInt`、`Settings.Global.getInt`、AppOps 的 `checkOp/checkOpNoThrow/unsafeCheckOpNoThrow`、`Debug.isDebuggerConnected/waitingForDebugger`、`SystemProperties.get`、`Build.TAGS/TYPE` |
+
+**已知缺口（已评估，本轮不补）**
+
+- **打开路径类**：`FileReader` / `RandomAccessFile` / `FileChannel` / NIO `Files.*` / `android.system.Os.stat` 不接管 —— 我们只拦「存在性与目录列举」，不拦「直接 open 再读内容」（`/proc` 那几个伪文件例外）。
+  检测器若要绕，直接 `Os.stat("/data/adb/magisk")` 就能过；补它需要构造 `StructStat`，收益低、风险高（返回类型不对会崩目标进程）。
+- `/proc/self/cmdline`、`/proc/self/environ`、`/proc/self/fd/*` 未清洗：`environ` 是 NUL 分隔，按行清洗的模型不适用，需要单独实现。
+- `PackageManager.getInstalledModules`（Android 10+，能直接看到 LSPosed 模块）未拦。
+- `Settings.Secure.getLong`、`Settings.Global.getString` 未拦（现有检测都走 `getInt` / `getString`）。
+- **native 侧完全不在能力范围**：`libnesec` / `libfekit` 直接 syscall 读 props / maps / mounts，只能靠内核级方案（Zygisk + Shamiko / SUSFS）。
+
+新增检测项时按下面这些硬约束写，**每一条都是真机上踩出来的**：
+
+1. **绝不 Hook `Class.forName` / `ClassLoader.loadClass`**。加固壳（网易易盾 / 360 / 乐固）的类加载就是走
+   `Class.forName`，只要这条方法上有 trampoline，壳的解密类就加载不出来：酷安实测启动即
+   `androidx.startup` → `ClassNotFoundException: androidx.work.WorkManagerInitializer`。
+   真机二分：关掉这一组（-4 条）后同配置连续 4 次启动正常；打开即崩。**"只拦黑名单、其余放行"救不了，
+   装上本身就有代价。**
+2. **在 `onPackageReady` 才安装**（不是 `onPackageLoaded`）：加固壳在 `Application.attachBaseContext`
+   阶段做启动期自校验，那一轮扫描必须看到干净进程。参考 `yylsping/coolapk-purifier` 的时序。
+3. **不要"装了再放行"**：装上去的每一条 Hook 都是检测面。新增组时先确认它真的需要常驻。
+4. **Hook 体内禁止调用 Kotlin stdlib 的字符串 / 集合函数**（`startsWith` 除外——它解析到 `java.lang.String` 成员）。
+   `contains(ignoreCase=)`、`lowercase`、`split`、`getOrNull`、`lineSequence`、`readBytes`、`regionMatches`（Kotlin 版本）
+   都会在**第一次调用**时触发 `kotlin.text.StringsKt` 的类加载，与 Hook 的类加载路径互相卡死
+   （真机表现为启动 ANR）。统一走 `hooks/stealth/Matches.kt`（`charAt` 逐字符比较 + `java.util` 集合）。
+5. **每个子模块必须提供 `warm()`，`StealthHooks.plan()` 里先预热再声明**：把运行期会用到的类
+   （`ArrayList` / `StringBuilder` / `HashMap` / `Cursor` / 假 `Process` …）在"还没有任何 Hook"时初始化掉。
+6. **热路径先判路径再查表**：`ProcFilter` 必须先从 `FileInputStream.path` 拿路径（纯反射、无锁），
+   命中 `/proc` 伪文件才进同步表；反过来等于给目标应用所有文件读取加一把全局锁。
+7. **高频 Hook 只做纯比较**：`File.exists` / `getStackTrace` 这类每次调用最多几个 volatile 读 + 字符循环，
+   不分配字符串、不 lowercase。
+8. **平台差异（已知限制）**：部分 LSPosed 分支（带 `ProtectiveHooker` 的实现）会**吞掉 hooker 抛出的异常**
+   并回退到原方法。这类环境下 `PackageManager.getPackageInfo(本模块)` 仍然能拿到结果
+   （`probe` 的 `DETECT pmGetPackageInfo` 可见）—— 不是本模块能修的，要靠 HMA / 内核级隐藏。
+9. **生效与「开始模拟」无关**：环境隐藏始终生效，关掉定位模拟也不会让模块暴露；
+   它也不看 `simulationEnabled`。
+
+目标应用的实际检测面（酷安 / QQ 的加固形态、图灵盾与 `libfekit.so` 的原生扫描、逐条覆盖状态）见
+[`DETECTION-ANALYSIS.md`](DETECTION-ANALYSIS.md)。新增检测项前先看那张表，避免重复实现已被 native 层绕过的检查。
