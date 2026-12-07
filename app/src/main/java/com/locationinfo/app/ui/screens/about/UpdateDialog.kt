@@ -12,8 +12,11 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -28,6 +31,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.locationinfo.app.BuildConfig
+import com.locationinfo.app.core.util.PlainText
 import com.locationinfo.app.data.AppLog
 import com.locationinfo.app.data.UpdateCheck
 import com.locationinfo.app.data.UpdateChecker
@@ -38,6 +42,12 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.glass.GlassDialogButton
 import top.yukonga.miuix.kmp.glass.GlassDialogButtonRole
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+
+/** 更新说明的展示上限：超过就内部滚动，避免弹窗被撑高。 */
+private val CHANGELOG_MAX_HEIGHT = 180.dp
+
+/** 超过这个长度才提示「可滑动」，短文案不打扰。 */
+private const val CHANGELOG_HINT_THRESHOLD = 120
 
 /** 自动检查的节流间隔：连续切前后台时不至于每次都打网络。 */
 private const val AUTO_CHECK_INTERVAL_MS = 60_000L
@@ -220,13 +230,32 @@ private fun AvailableUpdateContent(
       color = scheme.onSurfaceVariantSummary,
   )
   if (info.changelog.isNotBlank()) {
+    // 检查源可能是 GitHub API（Release 正文是 markdown）或 update.json（纯文本），
+    // 弹窗不渲染 markdown，所以统一降级成纯文本再显示。
+    val changelog = PlainText.fromMarkdown(info.changelog)
     Spacer(Modifier.height(10.dp))
-    Text(
-        text = info.changelog.take(400),
-        fontSize = 12.sp,
-        lineHeight = 18.sp,
-        color = scheme.onSurfaceVariantSummary,
-    )
+    // 限高 + 内部滚动：日志再长也只会占到这里，不至于把弹窗撑满一屏。
+    Column(
+        modifier =
+            Modifier.fillMaxWidth()
+                .heightIn(max = CHANGELOG_MAX_HEIGHT)
+                .verticalScroll(rememberScrollState()),
+    ) {
+      Text(
+          text = changelog,
+          fontSize = 12.sp,
+          lineHeight = 18.sp,
+          color = scheme.onSurfaceVariantSummary,
+      )
+    }
+    if (changelog.length > CHANGELOG_HINT_THRESHOLD) {
+      Spacer(Modifier.height(6.dp))
+      Text(
+          text = "可上下滑动查看完整说明",
+          fontSize = 11.sp,
+          color = scheme.onSurfaceVariantSummary,
+      )
+    }
   }
   Spacer(Modifier.height(16.dp))
   Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {

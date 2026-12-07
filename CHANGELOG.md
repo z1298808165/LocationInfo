@@ -3,6 +3,17 @@
 本文件记录面向用户的变更。格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [1.1.1] - 2026-12-07
+
+### 改进
+
+- 更新弹窗的更新说明改为纯文本展示，不再出现加粗符号、井号标题这类排版标记。
+- 更新说明限高并支持上下滑动，日志再长也不会把弹窗撑满屏幕。
+
+### 修复
+
+- 修复较长更新说明看不全的问题（原来只显示前 400 字）。
+
 ## [1.1.0] - 2026-12-07
 
 ### 新增
@@ -60,3 +71,4 @@
 
 [1.0.0]: https://github.com/z1298808165/LocationInfo/releases/tag/v1.0.0
 [1.1.0]: https://github.com/z1298808165/LocationInfo/releases/tag/v1.1.0
+[1.1.1]: https://github.com/z1298808165/LocationInfo/releases/tag/v1.1.1

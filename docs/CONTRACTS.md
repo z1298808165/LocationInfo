@@ -311,6 +311,8 @@ Hook 侧统一通过 `ModuleState.featureEnabled(SimFeature.X, pkg)` 与
 
 - **行内边距用组件默认值（16dp）**，不要再传 `Metrics.rowPaddingH`（20dp），否则行文字与分割线错位。
 - 行与行之间放官方 `HorizontalDivider`（缩进 `PreferenceRowInset`）；卡片外边距仍用 `Metrics.pageMargin`。
+- 弹窗里的长文本（更新说明、日志片段）必须**限高 + 内部滚动**（`heightIn(max) + verticalScroll`），并做纯文本降级：
+  markdown 走 `core/util/PlainText`，不允许把 `**` / `##` 原样丢给用户；超过阈值给「可上下滑动查看完整说明」提示。
 - 设置项**只留名称**，不写解释性 summary（2026-12 起）：`SwitchPreference` / `ArrowPreference` /
   `OverlayDropdownPreference` 都不传 `summary`；只有承载数据的行（热点 BSSID、模板名 + 运行状态）保留副行。
 - 分组标题（`SectionTitle` → `SmallTitle`）左对齐行文字（`pageMargin + PreferenceRowInset` = 32dp），
