@@ -1,8 +1,8 @@
 {
-  "versionName": "1.1.0",
-  "versionCode": 4,
-  "downloadUrl": "https://github.com/z1298808165/LocationInfo/releases/download/v1.1.0/LocationInfo-v1.1.0.apk",
-  "releaseUrl": "https://github.com/z1298808165/LocationInfo/releases/tag/v1.1.0",
-  "changelog": "【新增】\n• 环境隐藏（默认开启）：自动抹掉「设备被改动过」的痕迹，不需要任何设置。\n• 配套自检工具：一键查看 18 项常见检测的实测结果，确认隐藏是否真的生效。\n【改进】\n• 有壳的应用（如酷安）可以正常启动了，不再在启动阶段崩溃。\n• 环境隐藏改为延后安装，避开应用启动时的自校验。\n• 包列表、目录列举的过滤不再产生多余开销，桌面等高频场景更省电。\n• 改善了对「加固应用 + 模拟定位」组合的兼容性，定位数据照常生效。\n【修复】\n• 修复配置目录可能被误判为不存在、导致设置丢失的问题。\n• 修复读取部分系统文件时异常可能抛给目标应用的问题。\n【移除】\n• 移除一个对外导出、却无人使用的只读接口，避免被第三方用来探测模块。",
-  "publishedAt": "2026-12-07T06:29:44Z"
+  "versionName": "1.1.1",
+  "versionCode": 5,
+  "downloadUrl": "https://github.com/z1298808165/LocationInfo/releases/download/v1.1.1/LocationInfo-v1.1.1.apk",
+  "releaseUrl": "https://github.com/z1298808165/LocationInfo/releases/tag/v1.1.1",
+  "changelog": "【改进】\n• 更新弹窗的更新说明改为纯文本展示，不再出现加粗符号、井号标题这类排版标记。\n• 更新说明限高并支持上下滑动，日志再长也不会把弹窗撑满屏幕。\n【修复】\n• 修复较长更新说明看不全的问题（原来只显示前 400 字）。",
+  "publishedAt": "2026-12-07T07:20:33Z"
 }
