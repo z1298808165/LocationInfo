@@ -114,6 +114,24 @@ jobs:
              "dist/LocationInfo-${{ steps.version.outputs.tag }}.apk"
           ls -lh dist
 
+      - name: 生成发布说明
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+          VERSION_NAME: ${{ steps.version.outputs.name }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          python3 tools/release/notes.py \
+            --version "$VERSION_NAME" \
+            --tag "$TAG" \
+            --repo "$GITHUB_REPOSITORY" \
+            --run-number "$RUN_NUMBER" \
+            --out dist/RELEASE_NOTES.md \
+            --app-changelog dist/changelog.txt
+          echo "--- RELEASE_NOTES.md 前 20 行 ---"
+          head -20 dist/RELEASE_NOTES.md
+          echo "--- changelog.txt 前 10 行 ---"
+          head -10 dist/changelog.txt
+
       - name: 发布到 Release 页面
         uses: softprops/action-gh-release@v3
         with:
@@ -122,19 +140,9 @@ jobs:
           files: dist/*.apk
           draft: false
           prerelease: ${{ contains(steps.version.outputs.name, '-') }}
-          body: |
-            ### 安装
-
-            1. 下载 `LocationInfo-${{ steps.version.outputs.tag }}.apk` 并安装
-            2. 在 LSPosed 里启用模块，作用域勾选需要测试的应用
-            3. 打开应用选点 → 开始模拟 → 强制停止并重开目标应用
-
-            ### 说明
-
-            - 仅用于已授权的应用测试、开发调试与安全研究
-            - 构建参数：`versionName=${{ steps.version.outputs.name }}`、`versionCode=${{ github.run_number }}`
-            - 完整变更见 [CHANGELOG](https://github.com/${{ github.repository }}/blob/main/CHANGELOG.md)
-            - 协议：[GPL-3.0-or-later](https://github.com/${{ github.repository }}/blob/main/LICENSE)
+          # 正文由 tools/release/notes.py 从 CHANGELOG.md 生成（含「更新内容」一节），
+          # 不再手写模板 —— 手写的那版从来不带变更说明。
+          body_path: dist/RELEASE_NOTES.md
 
       # 镜像源：jsDelivr 直接读仓库里的 update.json，所以发版后要把这个文件更新并提交回 main。
       # App 侧请求时带 ?t=<毫秒> 绕过 CDN 缓存（见 UpdateChecker.kt）。
@@ -145,28 +153,17 @@ jobs:
           VERSION_CODE: ${{ github.run_number }}
         run: |
           python3 - <<'PY'
-          import datetime, json, os, pathlib, re
+          import datetime, json, os, pathlib
 
           tag = os.environ["TAG"]
           version = os.environ["VERSION_NAME"]
           code = int(os.environ["VERSION_CODE"])
           repo = os.environ["GITHUB_REPOSITORY"]
 
-          # 从 CHANGELOG 里摘出本版本的条目当更新说明；摘不到就回落到一句提示。
-          changelog = ""
-          changelog_file = pathlib.Path("CHANGELOG.md")
-          if changelog_file.exists():
-              text = changelog_file.read_text(encoding="utf-8")
-              marker = f"## [{version}]"
-              if marker in text:
-                  section = text.split(marker, 1)[1].split("\n## [", 1)[0]
-                  bullets = [
-                      l.strip()
-                      for l in section.splitlines()
-                      # 跳过 "## [1.0.0] - 2026-12-06" 被切断后剩下的 "- 2026-12-06" 这类行
-                      if l.strip().startswith("- ") and not re.fullmatch(r"- \d{4}-\d{2}-\d{2}", l.strip())
-                  ]
-                  changelog = "\n".join(bullets)[:1200]
+          # 更新说明用「生成发布说明」那一步产出的纯文本（markdown 已剥掉，App 内直接显示）。
+          # 旧实现在这里按 "- " 行过滤，会把每条 bullet 的续行全部丢掉，导致文案被截断。
+          snippet = pathlib.Path("dist/changelog.txt")
+          changelog = snippet.read_text(encoding="utf-8").strip() if snippet.exists() else ""
 
           data = {
               "versionName": version,
