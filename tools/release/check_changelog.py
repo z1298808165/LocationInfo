@@ -20,25 +20,35 @@ CHANGELOG = pathlib.Path("CHANGELOG.md")
 ALLOWED_SECTIONS = ("新增", "改进", "修复", "移除")
 SECTION_ORDER = {name: i for i, name in enumerate(ALLOWED_SECTIONS)}
 
-# 用户读不懂的词：出现即失败（见规范「禁词」一节）
-FORBIDDEN = (
+# 用户读不懂的词：出现即失败（见规范「禁词」一节）。
+# 分两类：英文单词按「词边界」匹配（否则 `DETECT` 会误伤 `DETECTION`），
+# 代码片段按子串匹配（`methods=`、`.kt`、`/proc` 这类没有词边界概念）。
+FORBIDDEN_WORDS = (
     "Class.forName",
     "ClassLoader",
     "Hook",
     "Xposed",
     "LSPosed",
+    "DETECT",
+    "pmGetPackageInfo",
+    "ConfigProvider",
+    "SnapshotClient",
+    "BuildConfig",
+    "frida",
+)
+
+FORBIDDEN_SNIPPETS = (
     "methods=",
     ".kt",
     ".java",
     "dirty(",
-    "DETECT",
-    "pmGetPackageInfo",
-    "ConfigProvider",
     "/proc",
-    "frida",
-    "SnapshotClient",
-    "BuildConfig",
 )
+
+FORBIDDEN_PATTERNS = tuple(
+    (word, re.compile(rf"(?<![A-Za-z0-9_]){re.escape(word)}(?![A-Za-z0-9_])"))
+    for word in FORBIDDEN_WORDS
+) + tuple((snippet, re.compile(re.escape(snippet))) for snippet in FORBIDDEN_SNIPPETS)
 
 MAX_FIRST_LINE = 80
 MAX_LINES_PER_BULLET = 2
@@ -128,8 +138,8 @@ def check(text: str, verbose: bool = False) -> list[str]:
             if total_lines > MAX_LINES_PER_BULLET:
                 errors.append(f"`{name}` 的条目占 {total_lines} 行，超过 {MAX_LINES_PER_BULLET} 行：{first[:40]}…")
             joined = "\n".join(bullet)
-            for word in FORBIDDEN:
-                if word in joined:
+            for word, pattern in FORBIDDEN_PATTERNS:
+                if pattern.search(joined):
                     errors.append(f"`{name}` 的条目出现内部术语 `{word}`：{first[:40]}…")
 
     if total == 0:
