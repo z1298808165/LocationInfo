@@ -1,8 +1,8 @@
 {
-  "versionName": "1.0.1",
-  "versionCode": 3,
-  "downloadUrl": "https://github.com/z1298808165/LocationInfo/releases/download/v1.0.1/LocationInfo-v1.0.1.apk",
-  "releaseUrl": "https://github.com/z1298808165/LocationInfo/releases/tag/v1.0.1",
-  "changelog": "见 v1.0.1 的 Release 说明",
-  "publishedAt": "2026-12-06T08:29:32Z"
+  "versionName": "1.1.0",
+  "versionCode": 4,
+  "downloadUrl": "https://github.com/z1298808165/LocationInfo/releases/download/v1.1.0/LocationInfo-v1.1.0.apk",
+  "releaseUrl": "https://github.com/z1298808165/LocationInfo/releases/tag/v1.1.0",
+  "changelog": "- **环境隐藏（反检测，内置常开）**：注入进程里自动接管，**没有任何开关**（无总开关 / 分组 / 按应用）：\n- `probe` 新增 `DETECT` 自测：每次启动跑一遍反注入 / 反 root / 反模拟位置检查（含 BLE 扫描与 NFC\n- 目标应用检测面分析记录：[`docs/DETECTION-ANALYSIS.md`](docs/DETECTION-ANALYSIS.md)（酷安 = 网易易盾加固、\n- **Hook 体内禁止调用 Kotlin stdlib 的字符串 / 集合扩展**：首次调用触发 `kotlin.text.StringsKt` 类加载，\n- **类探测不能 Hook `Class.forName`**：加固壳（易盾等）的类加载走它，挂上 trampoline 会让酷安启动即\n- **类探测黑名单不能包含本模块自己的包**：否则 LSPosed 懒加载模块合成 lambda 类时被自己拦掉，\n- **`/proc` 清洗先取路径再查表**：避免给目标应用的所有文件读取加全局锁；`ShellGuard` 的\n- **过滤路径改成「先扫后建」**：包列表 / 目录列举（`getInstalledPackages`、`queryIntent*`、`File.list(File|)`）在没命中隐藏项时\n- **删掉导出的只读 `ConfigProvider`**：注入侧早已改用 abstract unix socket（`SnapshotClient`），\n- 真机验证（Redmi duchamp / Android 16 / KernelSU / LSPosed）：注入后酷安连续 3 次启动存活、QQ 正常、",
+  "publishedAt": "2026-12-07T06:29:44Z"
 }
