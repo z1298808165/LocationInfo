@@ -29,3 +29,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v6
       - name: spotlessCheck
         run: ./gradlew --no-daemon spotlessCheck
+      # 更新日志有硬规范（docs/CHANGELOG-STANDARD.md）：结构、条目长度、禁词。
+      # App 内弹窗直接显示这段文案，写歪了用户看不懂，所以在 CI 就拦下来。
+      - name: CHANGELOG 规范检查
+        run: python3 tools/release/check_changelog.py --verbose

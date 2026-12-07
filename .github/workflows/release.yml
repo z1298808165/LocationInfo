@@ -120,6 +120,9 @@ jobs:
           VERSION_NAME: ${{ steps.version.outputs.name }}
           RUN_NUMBER: ${{ github.run_number }}
         run: |
+          # 先按规范校验更新日志：结构 / 条目长度 / 禁词（docs/CHANGELOG-STANDARD.md）。
+          # 不合规就不发版 —— App 内弹窗会直接显示这段文案。
+          python3 tools/release/check_changelog.py --verbose
           python3 tools/release/notes.py \
             --version "$VERSION_NAME" \
             --tag "$TAG" \

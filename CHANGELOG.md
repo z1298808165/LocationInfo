@@ -7,37 +7,25 @@
 
 ### 新增
 
-- **环境隐藏（反检测，内置常开）**：注入进程里自动接管，**没有任何开关**（无总开关 / 分组 / 按应用）：
-  栈帧清洗（Xposed / LSPosed / 本模块帧）、文件路径探测（su / Magisk / Xposed / Frida / 本模块目录）、
-  `/proc`（maps / smaps / mounts / mountinfo 删行 + status 的 TracerPid）、Shell 命令（su / getprop /
-  `pm list packages` / 挂载表）、包列表与运行进程、`mock_location` 与 AppOps 模拟位置标记、调试器、构建指纹。
-  固定安装约 65 条 Hook（精确值以日志 `stealth hooks installed (methods=…)` 为准），**永不 Hook `Class.forName` /
-  `ClassLoader.loadClass`**，安装时机在 `onPackageReady`（加固壳的启动期自校验跑完之后）。
-- `probe` 新增 `DETECT` 自测：每次启动跑一遍反注入 / 反 root / 反模拟位置检查（含 BLE 扫描与 NFC
-  reader-mode 真实读取），用「注入前后 verdict 对比」验收环境隐藏（见 `docs/E2E-TESTING.md`）。
-- 目标应用检测面分析记录：[`docs/DETECTION-ANALYSIS.md`](docs/DETECTION-ANALYSIS.md)（酷安 = 网易易盾加固、
-  QQ = 图灵盾 / 地图 SDK + native `libfekit.so` 扫描），附可复现的静态分析脚本 `tools/apk_analysis/`；
-  运行时分析脚本（frida：libc 追踪 / 内存 dex 扫描 / Java 桥侦察）也已入库。
+- 环境隐藏（默认开启）：自动抹掉「设备被改动过」的痕迹，不需要任何设置。
+- 配套自检工具：一键查看 18 项常见检测的实测结果，确认隐藏是否真的生效。
 
-### 修复（真机上踩出来的问题）
+### 改进
 
-- **Hook 体内禁止调用 Kotlin stdlib 的字符串 / 集合扩展**：首次调用触发 `kotlin.text.StringsKt` 类加载，
-  与 Hook 的类加载路径互卡（真机表现为启动 ANR）。新增 `hooks/stealth/Matches.kt`（`charAt` 逐字符比较 +
-  `java.nio` 做 UTF-8 编码），并给每个子模块加 `warm()` 预热。
-- **类探测不能 Hook `Class.forName`**：加固壳（易盾等）的类加载走它，挂上 trampoline 会让酷安启动即
-  `ClassNotFoundException` 崩溃（真机二分：+4 条即崩，去掉后连续 4 次启动正常）。
-- **类探测黑名单不能包含本模块自己的包**：否则 LSPosed 懒加载模块合成 lambda 类时被自己拦掉，
-  后续 Surface 的 Hook 装不上。
-- **`/proc` 清洗先取路径再查表**：避免给目标应用的所有文件读取加全局锁；`ShellGuard` 的
-  「起子进程读输出」在主线程直接放行，并有界等待退出码（300 ms）。
-- **过滤路径改成「先扫后建」**：包列表 / 目录列举（`getInstalledPackages`、`queryIntent*`、`File.list(File|)`）在没命中隐藏项时
-  不再分配新列表 —— 启动器每帧调 `queryIntentActivities` 时这是纯浪费。
-- **删掉导出的只读 `ConfigProvider`**：注入侧早已改用 abstract unix socket（`SnapshotClient`），
-  这个 provider 无人调用却会把模拟坐标暴露给任意应用。
-- 真机验证（Redmi duchamp / Android 16 / KernelSU / LSPosed）：注入后酷安连续 3 次启动存活、QQ 正常、
-  `probe` 的 `DETECT` 从 `dirty(10)` 降到 **`dirty(1)`**（仅剩该 LSPosed 分支吞 hooker 异常的
-  `pmGetPackageInfo`）；`frida-server` 常驻会让该机 system_server 崩溃（改用 `frida-inject`），
-  酷安在 frida 附体后主动退出（易盾反 frida）。
+- 有壳的应用（如酷安）可以正常启动了，不再在启动阶段崩溃。
+- 环境隐藏改为延后安装，避开应用启动时的自校验。
+- 包列表、目录列举的过滤不再产生多余开销，桌面等高频场景更省电。
+- 改善了对「加固应用 + 模拟定位」组合的兼容性，定位数据照常生效。
+
+### 修复
+
+- 修复配置目录可能被误判为不存在、导致设置丢失的问题。
+- 修复读取部分系统文件时异常可能抛给目标应用的问题。
+
+### 移除
+
+- 移除一个对外导出、却无人使用的只读接口，避免被第三方用来探测模块。
+
 ## [1.0.0] - 2026-12-06
 
 首个公开版本。
