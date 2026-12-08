@@ -3,7 +3,6 @@ package com.locationinfo.app.xposed.hooks.stealth
 import android.app.ActivityManager
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
-import android.content.pm.PackageManager
 import android.content.pm.ResolveInfo
 import com.locationinfo.app.BuildConfig
 import com.locationinfo.app.xposed.engine.HookPlan
@@ -16,7 +15,8 @@ import io.github.libxposed.api.XposedInterface
  * hook 了」。 同理，`com.topjohnwu.magisk` / `org.lsposed.manager` 在包列表里出现也是 root / LSPosed 指纹。
  *
  * 覆盖点（都挂在具体实现类 `ApplicationPackageManager` 上——抽象类 `PackageManager` 的方法会被 实现类覆盖，挂抽象类拦不到）：
- * - `getPackageInfo` / `getApplicationInfo` → 隐藏包直接抛 `NameNotFoundException`；
+ * - `getPackageInfo` / `getApplicationInfo` → 隐藏包换成一个不存在的包名，让**框架**抛
+ *   `NameNotFoundException`（自己抛会被某些 LSPosed 分支吞掉，见 [onQuery]）；
  * - `getInstalledPackages` / `getInstalledApplications` / `queryIntentActivities` → 从结果里摘掉隐藏包；
  * - `ActivityManager.getRunningAppProcesses` / `getRunningServices` → 摘掉本模块自己的进程。
  */
@@ -54,20 +54,35 @@ internal object PackageHider {
     plan.on(am, "getRunningServices", "pkg.runningServices") { chain -> onList(chain) }
   }
 
-  /** 单包查询：命中隐藏包就是「没装」。 */
+  /**
+   * 单包查询：命中隐藏包就是「没装」。
+   *
+   * **不要自己抛 `NameNotFoundException`**：某些 LSPosed 分支会把 hooker 抛出的异常吞掉（记一条日志然后照常
+   * 执行原方法），结果是「我们以为抛了、应用照旧拿到 `PackageInfo`」—— 真机 probe 的 `pmGetPackageInfo=!visible`
+   * 就是这么来的。改成把一个**一定不存在的包名**交给框架，让**框架自己**抛 `NameNotFoundException`：异常来源在 framework 内部，任何分支都拦不住。
+   *
+   * 假包名按被查询包名派生（`android.overlay.<hex>`）：看起来像系统内部包、不同包名不同， 也不会把「你查的名字被改过」这个信号暴露给检测方。
+   */
   private fun onQuery(chain: XposedInterface.Chain): Any? {
     if (!Stealth.packages()) return chain.proceed()
     val args = chain.args
     val pkg = if (args.size > 0) args.get(0) as? String else null
-    if (pkg != null && isHidden(pkg)) throw PackageManager.NameNotFoundException(pkg)
-    return chain.proceed()
+    if (pkg == null || !isHidden(pkg)) return chain.proceed()
+    val rewritten = args.toTypedArray()
+    rewritten[0] = absentPackageFor(pkg)
+    return chain.proceed(rewritten)
   }
 
-  /** 预热：安装 Hook 前把过滤逻辑与元素类型判断跑一遍。 */
+  /** 一定不存在的「假包名」：按被查询包名派生，稳定、且不会撞上真实包。 */
+  private fun absentPackageFor(pkg: String): String =
+      "android.overlay." + Integer.toHexString(pkg.hashCode())
+
+  /** 预热：安装 Hook 前把过滤逻辑、元素类型判断与假包名生成跑一遍。 */
   fun warm() {
     isHidden("com.locationinfo.app")
     isHidden("com.topjohnwu.magisk")
     isHidden("com.tencent.mm")
+    absentPackageFor("com.locationinfo.app")
   }
 
   /**

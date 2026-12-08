@@ -330,11 +330,11 @@ adb shell am start -n com.locationinfo.probe/.CameraProbeActivity --es record 1 
 `/proc/self/fd` 里会多一个指向 `lspd` 目录的 fd。这属于「能看出有额外线程 / 额外文件句柄」的范畴，和既有
 「能看出被 hook」是同一类问题，靠 LSPosed 隐藏 + Shamiko 兜底。
 
-**2026-12-08 复核**（真机 `2311DRK48C` / Android 16 / 本机 LSPosed 分支）：probe 的 20 项检测里 19 项干净
-（`stack=clean`、`forName=absent`、`maps/mounts/procStatus=clean`、`getInstalledPackages=absent`、
-`mockSetting/appOpsMock=clean`…）；唯一一项 dirty 是 `getPackageInfo("com.locationinfo.app")` **可见** ——
-`PackageHider` 在「单包查询」这条路上是**抛 `NameNotFoundException`**，本机 LSPosed 分支会吞掉 hooker 抛出的
-异常（见 `DETECTION-ANALYSIS.md` §3 的已知限制），所以这条在这个环境下无效；与相机功能无关，是既有缺口。
+**2026-12-08 复核**（真机 `2311DRK48C` / Android 16 / 本机 LSPosed 分支）：probe 的 20 项检测
+**`verdict=clean counted=14`** —— `stack=clean`、`forName=absent`、`maps/mounts/procStatus=clean`、
+`getInstalledPackages=absent`、`mockSetting/appOpsMock=clean`… 。此前唯一的脏项
+`getPackageInfo("com.locationinfo.app")` 已修：`PackageHider` 不再自己抛 `NameNotFoundException`（会被吞
+hooker 异常的 LSPosed 分支吃掉），改成换成一个不存在的包名让 **framework** 抛，异常来源在系统内部。
 
 ## 9. 素材导入失败怎么查
 

@@ -80,7 +80,7 @@ Java 层信号（`Location` 三类 + `Settings.Secure` + 包列表）我们已�
 | `Settings.Secure.getString/getInt("mock_location")` | ✅ 本轮新增 `HiddenSignals` |
 | `AppOpsManager.checkOp*("android:mock_location")` → `MODE_ERRORED` | ✅ 本轮新增 |
 | `Class.forName("de.robv…")` / `XposedBridge.jar` 资源 | ⚠️ 有 Hook；**部分 LSPosed 分支吞 hooker 异常**，这类环境无效（见 CONTRACTS） |
-| 包列表 / `getPackageInfo`（xposed installer、magisk、本模块） | ✅ `PackageHider`（抛异常那条同受上面的限制） |
+| 包列表 / `getPackageInfo`（xposed installer、magisk、本模块） | ✅ `PackageHider`：列表类接口摘除；**单包查询不再自己抛异常**，而是换成一个不存在的包名让 framework 抛 `NameNotFoundException`（自己抛会被吞 hooker 异常的 LSPosed 分支吃掉，2026-12-08 复测真机已 clean） |
 | `getprop test-keys / ro.debuggable`、`SystemProperties`、`Build.TAGS` | ✅ Java 层；❌ native `__system_property_get` |
 | `/proc/self/maps`（liblspd / 模块 dex）、`/proc/self/status` TracerPid | ✅ Java `FileInputStream`；❌ native `fopen` |
 | `/proc/self/{mounts,mountinfo}`、`cat /proc/mounts \| grep magisk` | ✅ 本轮新增（`ProcFilter` + `ShellGuard`） |
@@ -118,6 +118,7 @@ Java 层信号（`Location` 三类 + `Settings.Secure` + 包列表）我们已�
 | **轻量模式注入酷安**（只装模拟位置标记 6 条，总 120 条） | **连续 3 次启动全部存活**，`StealthHooks: 轻量模式声明完成 active=true` |
 | **轻量模式注入 QQ**（总 121 条） | 主进程 + `:MSF` 均正常 |
 | 真机 probe DETECT（隐身全开） | `verdict=dirty(2)`：只有 `forName`、`pmGetPackageInfo` 两项未藏住（该 LSPosed 分支吞 hooker 异常）；`getprop`/`pm list`/`/proc` 自身可见的 su/magisk 项、TracerPid、mock 标记全部 clean |
+| **真机 probe DETECT（2026-12-08 复核）** | **`verdict=clean counted=14`**：`pmGetPackageInfo` 已变成 `absent`（单包查询改成「换名让 framework 抛」），20 项全部 clean；`Class.forName` 那 4 条早已永久移除，因此 `forName` 走的是「与普通应用一致」的 `absent` |
 
 **结论**
 
@@ -126,7 +127,8 @@ Java 层信号（`Location` 三类 + `Settings.Secure` + 包列表）我们已�
    （57 条）连续 4 次启动都稳。结论很明确：这类 App 要的是「**别碰它的类加载**」+「少挂框架方法」，
    root / hook 的隐藏交给 Shamiko 类内核方案（该机已装 ReSuSFS + HMA，正好是这套）。
 2. **hidden 的收益点集中在 Java 层可替换的信号**（`Location` 三类、`Settings.Secure`、AppOps、包列表、getprop、`/proc`）；
-   这些在真机 probe 上已经全部生效（仅 `pmGetPackageInfo` 因该 LSPosed 分支吞异常未藏住）。native 侧
+   这些在真机 probe 上已经全部生效（`pmGetPackageInfo` 曾是唯一漏项 —— 因该 LSPosed 分支吞 hooker 异常的
+   做法无效；2026-12-08 改成「换成不存在的包名让 framework 自己抛」后真机 `verdict=clean`）。native 侧
    （libnesec / libfekit 直接读 props / maps / mounts）必须靠内核级隐藏。
 3. `Class.forName` / `ClassLoader.loadClass` 两条 Hook **装上就可能让加固壳出问题**：它们已被**永久移除**
    （不是开关）。`/proc/maps` 与挂载表的删行清洗经复测可常开，因此留在固定策略里。
@@ -175,7 +177,7 @@ shell / 包列表 / mock 标记 / 调试器 / 构建指纹），**永不 Hook `C
 |---|---|
 | 酷安（易盾加固） | 连续 3 次启动全部存活，`stealth hooks installed (methods=57)` |
 | QQ | 主进程 + `:MSF` 正常 |
-| `probe` 的 `DETECT` | **`verdict=dirty(1)`**：只剩 `pmGetPackageInfo`（该 LSPosed 分支吞 hooker 异常），其余全 clean |
+| `probe` 的 `DETECT` | **`verdict=clean counted=14`**（2026-12-08 复核）：此前唯一的漏项 `pmGetPackageInfo` 已修 —— 单包查询不再自己抛异常，而是换成一个不存在的包名交给 framework |
 
 ## 7. 建议的下一步（按性价比）
 
