@@ -314,9 +314,9 @@ internal fun AppOverrideDialog(
 /**
  * 二级设置项（弹窗内）：`ArrowPreference` 显示当前值，点按**就地展开**官方 `BasicComponent` 候选，选中项主色。
  *
- * 为什么不用官方 `OverlayDropdownPreference`：在 0.9.5-rc04 的 `GlassDialog` 里点它不会弹出任何东西 （实测候选项没有进入 UI
- * 树、也没有创建 popup 窗口；`renderInRootScaffold = false` 同样无效），
- * 而页面级的下拉是正常的。所以「弹窗内」保留就地展开，页面级继续走官方组件；等库支持后再切。
+ * 为什么不用官方 `OverlayDropdownPreference`：在 `GlassDialog` 里点它不会弹出任何东西 （0.9.5-rc04 实测候选项没有进入 UI 树、也没有创建
+ * popup 窗口；`renderInRootScaffold = false` 同样无效）， 而页面级的下拉是正常的。0.9.5-rc05
+ * 复核时承载弹层的库侧代码一行未改，限制仍在，所以「弹窗内」保留就地展开， 页面级继续走官方组件；等库修好后再切。
  */
 @Composable
 private fun SubPicker(

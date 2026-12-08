@@ -323,9 +323,10 @@ private fun symbolIconOf(@DrawableRes icon: Int): VariableSymbol? =
 @Composable
 fun SectionTitle(text: String, modifier: Modifier = Modifier) {
   // 官方 SmallTitle 的默认 insideMargin 是 (start 28, top/bottom 8)，28 = 官方卡片外边距 12 + 行内边距 16。
-  // 本项目的卡片外边距是 Metrics.pageMargin(16)，所以 start 直接给 pageMargin + PreferenceRowInset，
-  // 让分组标题与卡片里的行文字同为 32dp；上下留官方默认的 8dp，不要再叠加 sectionTitleGap，
+  // 本项目的卡片外边距是 Metrics.pageMargin(12)，所以 start 直接给 pageMargin + PreferenceRowInset(16) = 28dp，
+  // 让分组标题与卡片里的行文字同为 28dp；上下留官方默认的 8dp，不要再叠加 sectionTitleGap，
   // 否则标题离下面的卡片会明显偏大（之前 start 还多给了 6dp，看起来会往右偏一点）。
+  // 注意是 28dp 不是 32dp：pageMargin 是 12 不是 16，按 16 算会让标题比行文字右移 4dp。
   SmallTitle(
       text = text,
       modifier = modifier,

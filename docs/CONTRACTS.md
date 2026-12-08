@@ -369,7 +369,7 @@ YUV_420_888 取帧不替换、麦克风不替换、Camera1 的 NV21 预览回调
   markdown 走 `core/util/PlainText`，不允许把 `**` / `##` 原样丢给用户；超过阈值给「可上下滑动查看完整说明」提示。
 - 设置项**只留名称**，不写解释性 summary（2026-12 起）：`SwitchPreference` / `ArrowPreference` /
   `OverlayDropdownPreference` 都不传 `summary`；只有承载数据的行（热点 BSSID、模板名 + 运行状态）保留副行。
-- 分组标题（`SectionTitle` → `SmallTitle`）左对齐行文字（`pageMargin + PreferenceRowInset` = 32dp），
+- 分组标题（`SectionTitle` → `SmallTitle`）左对齐行文字（`pageMargin` 12 + `PreferenceRowInset` 16 = **28dp**），
   上下用官方默认 8dp；不要再叠加额外的 start / bottom 偏移（之前 +6/+8 会让标题偏右、离卡片太远）。
 - 编辑类面板要么放在被点行附近并 `bringIntoViewRequester` 自动滚入视野，要么改用 `AppDialog`
   （见 `ui/components/AppDialog.kt`），不能出现「点了没反应」的屏外面板。
@@ -510,8 +510,17 @@ ScreenScaffold(
 
 `OverlayDropdownPreference` 在 **`GlassDialog` 内部不会弹出**（0.9.5-rc04 实测：候选项不进 UI 树、
 也不创建 popup 窗口；`renderInRootScaffold = false` 同样无效），页面级使用正常。
-所以弹窗内的二级选择继续用 `AppOverrideDialog.SubPicker` 那种「就地展开」写法，
-升级 miuix 后要重新验证再切换。
+所以弹窗内的二级选择继续用 `AppOverrideDialog.SubPicker` 那种「就地展开」写法。
+
+**0.9.5-rc05 复核（2026-12）**：限制仍在，继续保持就地展开。依据是库侧相关代码一行没动 ——
+`miuix-preference-android` 整模块 0 处改动（`classes.jar` 同大小、公开 API 逐条一致）；`miuix-ui-android` 里
+承载弹层的 `basic/ListPopup.kt`、`overlay/OverlayDialog.kt`、`overlay/OverlayListPopup.kt` 与 rc04 逐字节相同。
+下次看到这几个文件有变更时再真机验证一次。
+
+另外**别想着「换成 `GlassDropdownPreference` 就能在弹窗里用」**：两条路是同一个宿主 ——
+`OverlayDropdownPreference` 和 `GlassDropdownPreference` 都走 `utils/MiuixPopupUtils.kt` 的 `PopupLayout`
+（默认 `renderInRootScaffold = true`，把 popup 状态挂到根 `Scaffold` 的 popup 列表）。所以换组件不是解法，
+得等库把「弹窗内再开 popup」这条处理掉。
 
 ### 图标与字号
 
@@ -555,8 +564,11 @@ messenger.show("已导入 ${towers.size} 个基站（$fileName）", actionLabel 
 - **整页级的表单必须包在 `FormGroup { … }` 里**：它给 `Metrics.pageMargin`（12dp）外边距，
   字段宽度与卡片一致；直接放在页面 Column 里会占满屏宽（比卡片宽一圈），且字段之间没有间距。
 - 字段之间的间距由 `LabeledField` 自带 10dp 底部留白提供，不要再手写 `Spacer`。
-- 底色统一 `surfaceContainerHigh`（官方默认 `secondaryContainer` 在深色下与卡片 `surfaceContainer` 几乎同色，
-  输入框看不出边界）；标签色 `onSurfaceVariantSummary`，聚焦边框 `primary`。
+- 底色统一 `surfaceContainerHigh`；标签色 `onSurfaceVariantSummary`，聚焦边框 `primary`。
+  0.9.5-rc05 的取值（Android 15 模拟器实测，1080×2400）：浅色下页面 `surface` `#F7F7F7`、卡片
+  `surfaceContainer` `#FFFFFF`、输入框 `#F0F0F0`；深色下页面 `#000000`、卡片 `#242424`、输入框 `#292929`。
+  输入框只比页面差一档（浅色略深、深色略亮），既不抢卡片的层级也不会糊在页面里；官方默认
+  `secondaryContainer` 深色是 `#434343`，比页面跳一大块，所以不用它。
 - 搜索框用 `SearchField`（右侧 × 会同时清空状态与回调 `onValueChange("")`）。
 - 不要再给输入框叠加 `padding(horizontal = 16.dp)`——官方 `TextFieldDefaults.InsideMargin` 已含。
 
