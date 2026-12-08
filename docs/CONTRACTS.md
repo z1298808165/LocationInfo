@@ -835,6 +835,9 @@ MapView(
 - `/proc/self/cmdline`、`/proc/self/environ`、`/proc/self/fd/*` 未清洗：`environ` 是 NUL 分隔，按行清洗的模型不适用，需要单独实现。
 - `PackageManager.getInstalledModules`（Android 10+，能直接看到 LSPosed 模块）未拦。
 - `Settings.Secure.getLong`、`Settings.Global.getString` 未拦（现有检测都走 `getInt` / `getString`）。
+- `getComponentEnabledSetting(ComponentName)` 未拦：它没有包名字符串可换（框架对未知组件返回
+  `COMPONENT_ENABLED_STATE_DEFAULT`，不抛 `NameNotFoundException`），伪造「已安装但禁用」反而更像装了东西；
+  真要拦得改 `ComponentName` 再依赖框架行为，收益低于风险，本轮不补。
 - **native 侧完全不在能力范围**：`libnesec` / `libfekit` 直接 syscall 读 props / maps / mounts，只能靠内核级方案（Zygisk + Shamiko / SUSFS）。
 - **线程名必须中性**（2026-12 起对所有注入侧线程生效，不只相机）：目标应用能通过 `/proc/self/task/*/comm`
   与 `Thread.getAllStackTraces()` 看到线程名，出现 `LocationInfo-*`、`CamSwap-*` 这类前缀等于自报家门。

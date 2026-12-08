@@ -332,7 +332,9 @@ adb shell am start -n com.locationinfo.probe/.CameraProbeActivity --es record 1 
 
 **2026-12-08 真机验证（文件句柄面）**：`--es preview` 播放 1.44 MB 真实 MP4 素材，播放中 `su 0 ls -l
 /proc/<probe>/fd` 里**没有任何** `lspd` 路径（唯一命中 "locationinfo" 的是 probe 自己的 `base.apk`），
-同时 `cacheDir` 为空 → 走的是内存数据源那条路。
+同时 `cacheDir` 为空 → 走的是内存数据源那条路。**2026-12-08 23:23 复测（端口 5038 上的 adb）**同上：
+1.53 MB 素材播放期间无 lspd fd、`cacheDir` 为空；同时 `DETECT verdict=clean counted=15`。
+（共享缓存那条路要有 2 个被接管的非 reader 输出面才会走到，probe 的会话只有 1 个预览面，暂未单独覆盖。）
 
 **2026-12-08 复核**（真机 `2311DRK48C` / Android 16 / 本机 LSPosed 分支）：probe 的 20 项检测
 **`verdict=clean counted=15`** —— `stack=clean`、`forName=absent`、`maps/mounts/procStatus=clean`、
