@@ -310,9 +310,11 @@ internal class CameraFeed(
 
   /** 流式复制到目标应用自己的 `cacheDir`（中性文件名），失败返回 null。 */
   private fun copyMaterialToCache(context: Context, media: CameraMedia): java.io.File? {
+    // cacheDir 在极少数被裁剪的 ROM 上可能取不到：拿不到就退回「直接读远程 fd」那条兜底
+    val cacheDir = runCatching { context.cacheDir }.getOrNull() ?: return null
     val extension = media.fileName.substringAfterLast('.', "bin").take(5)
     val name = "media_" + Integer.toHexString(media.id.hashCode()) + "." + extension
-    val file = java.io.File(context.cacheDir, name)
+    val file = java.io.File(cacheDir, name)
     val descriptor = openSource(context, media) ?: return null
     val copied =
         runCatching {

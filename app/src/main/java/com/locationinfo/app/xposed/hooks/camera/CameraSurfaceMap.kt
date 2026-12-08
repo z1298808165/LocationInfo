@@ -138,14 +138,15 @@ internal object CameraSurfaceMap {
     bypassed = true
   }
 
-  /** 会话配置失败且回退也失败时调用：清掉已建立的假 Surface，并让本次相机设备不再接管。 */
+  /**
+   * 会话配置失败且回退也失败时调用：清掉已建立的假 Surface（本次相机设备不再接管）。
+   *
+   * **不在这里记「这台机器接管不了」** —— 那是 [noteUnsupported] 的职责，它按摄像头 id 记； 这里若顺手把进程级 [hijackUnsupported]
+   * 置上，后置失败就会连累前置（2026-12-08 审查发现的回归）。
+   */
   @Synchronized
   fun bypassCurrentDevice(reason: String) {
     markBypassed(reason)
-    if (!hijackUnsupported) {
-      hijackUnsupported = true
-      XLog.w(TAG, "这台机器接管不了预览（回退也失败，$reason）：本进程内不再尝试，拍照/录像替换不受影响")
-    }
     for (entry in entries.toList()) stopEntry(entry)
     entries.clear()
   }
