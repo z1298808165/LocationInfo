@@ -149,6 +149,13 @@ internal object Camera2Hooks {
             "args=${args.joinToString { it?.javaClass?.simpleName ?: "null" }}",
     )
     if (!CameraSurfaceMap.shouldHijack()) return chain.proceed()
+    // 这台摄像头此前被证明「接管不了」：直接放行，别让应用每次都失败一次（前后摄分开记，互不牵连）
+    val cameraId =
+        runCatching { (chain.thisObject as? android.hardware.camera2.CameraDevice)?.id }.getOrNull()
+    if (CameraSurfaceMap.isUnsupported(cameraId)) {
+      XLog.i(TAG, "摄像头 $cameraId 此前已证明接管不了，直接放行真实相机")
+      return chain.proceed()
+    }
     val callbackIndex = args.indexOfFirst { it is CameraCaptureSession.StateCallback }
     val configurationIndex = args.indexOfFirst { it is SessionConfiguration }
     val listIndex = args.indexOfFirst { it is List<*> }
@@ -222,6 +229,7 @@ internal object Camera2Hooks {
         wrapSessionCallback(
             original = callback,
             undo = undo,
+            cameraId = cameraId,
             retryHijacked = { retryOrigin(origin, method, chain.thisObject, hijackedArgs) },
             retryReal = { retryOrigin(origin, method, chain.thisObject, realArgs) },
         )
@@ -263,6 +271,8 @@ internal object Camera2Hooks {
     // 重试接管时字段仍是假面；回退时 `undo()` 会把字段还原成真实面，所以两套参数相同
     val args = chain.getArgs().toTypedArray()
     val restoreCallback = { quietly { callbackField.set(configuration, inner) } }
+    val cameraId =
+        runCatching { (chain.thisObject as? android.hardware.camera2.CameraDevice)?.id }.getOrNull()
     val wrapped =
         wrapSessionCallback(
             original = inner,
@@ -270,6 +280,7 @@ internal object Camera2Hooks {
               revert()
               restoreCallback()
             },
+            cameraId = cameraId,
             retryHijacked = { retryOrigin(origin, method, chain.thisObject, args) },
             retryReal = { retryOrigin(origin, method, chain.thisObject, args) },
         )
@@ -317,6 +328,7 @@ internal object Camera2Hooks {
   private fun wrapSessionCallback(
       original: CameraCaptureSession.StateCallback,
       undo: () -> Unit,
+      cameraId: String?,
       retryHijacked: () -> Unit,
       retryReal: () -> Unit,
   ): CameraCaptureSession.StateCallback =
@@ -363,6 +375,8 @@ internal object Camera2Hooks {
             val retried = runCatching { retryReal() }
             if (retried.isFailure) {
               XLog.w(TAG, "回退真实相机失败，把失败交回应用", retried.exceptionOrNull())
+              // 按摄像头记：后置被拒不影响前置，应用重开相机时不会再失败一次
+              CameraSurfaceMap.noteUnsupported(cameraId, "retry failed")
               CameraSurfaceMap.bypassCurrentDevice("retry failed")
               quietly { original.onConfigureFailed(session) }
             }
@@ -591,10 +605,19 @@ internal object Camera2Hooks {
    */
   private fun alignBuilderTargets(builder: Any?, forceBypass: Boolean = false): Int {
     if (builder == null) return 0
-    val pairs = synchronized(pendingTargets) { pendingTargets[builder]?.toList() } ?: return 0
-    if (pairs.isEmpty()) return 0
     val bypassed = forceBypass || CameraSurfaceMap.isBypassed()
     if (!bypassed && !CameraSurfaceMap.shouldHijack()) return 0
+    // 先在锁内判断「有没有活要干」：绝大多数 `build()` 调用都是空跑，不该为此复制一份列表（每次拍照/每次
+    // 设置重复请求都会走到这里）。判定只看槽位自身状态，不碰 `CameraSurfaceMap` 的锁 —— 两把锁的获取顺序
+    // 必须只有一种（`addTarget` 是「先表面锁、后本表锁」），否则会和这里反向死锁。
+    val needsWork =
+        synchronized(pendingTargets) {
+          val pairs = pendingTargets[builder] ?: return 0
+          pairs.any { if (bypassed) it.dummy != null else it.dummy == null }
+        }
+    if (!needsWork) return 0
+    val pairs = synchronized(pendingTargets) { pendingTargets[builder]?.toList() } ?: return 0
+    if (pairs.isEmpty()) return 0
     val target = builder as? CaptureRequest.Builder ?: return 0
     var changed = 0
     for (pair in pairs) {

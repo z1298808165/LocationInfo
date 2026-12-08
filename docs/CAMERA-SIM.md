@@ -325,11 +325,14 @@ adb shell am start -n com.locationinfo.probe/.CameraProbeActivity --es record 1 
 | 替换范围 | 只覆盖「确认在录视频」的成品：`MediaRecorder` 调过 `getSurface()`、或 `MediaMuxer` 加过 `video/*` 轨道。录屏 / 语音 / 音频导出也会经过这两个类，不设闸会把用户文件写坏 |
 | 日志 | 仍然只写 logcat（tag `LocationInfo`），不落目标应用可读的文件 |
 | 残留信号 | **未覆盖**：`/proc/self/task` 目录本身、`/proc/self/cmdline`、native 侧扫描（见 `CONTRACTS.md` 的已知限制） |
-| 打开的文件 | **未覆盖（1.2.0 起就有）**：播放素材期间 `MediaPlayer` 持有的是 LSPosed 远程文件 fd，`/proc/self/fd/*` 的 `readlink` 会指向 `/data/adb/lspd/…`。要彻底消掉得把素材先复制进目标应用的 cache（换成一枚"外来文件"，同样可被 `cacheDir.list()` 看到），收益不明显，暂不改 |
+| 打开的文件 | **已修（2026-12-08）**：视频素材优先走内存数据源（`MediaDataSource` + `MediaPlayer.setDataSource(MediaDataSource)`），读完立刻关掉远程 fd —— 播放期间 `/proc/self/fd` 里**没有**指向 `/data/adb/lspd/…` 的句柄；素材 > 12 MB 时流式复制进目标应用的 `cacheDir`（中性文件名、播完即删）；两条都失败才退回直接持有远程 fd 并记日志 |
 
-**还是能看出一点东西**：`/proc/self/task` 里会出现两个非应用自建的线程（名字已中性化），播放素材期间
-`/proc/self/fd` 里会多一个指向 `lspd` 目录的 fd。这属于「能看出有额外线程 / 额外文件句柄」的范畴，和既有
-「能看出被 hook」是同一类问题，靠 LSPosed 隐藏 + Shamiko 兜底。
+**还是能看出一点东西**：`/proc/self/task` 里会出现两个非应用自建的线程（名字已中性化）。这属于「能看出有额外
+线程」的范畴，和既有「能看出被 hook」是同一类问题，靠 LSPosed 隐藏 + Shamiko 兜底。
+
+**2026-12-08 真机验证（文件句柄面）**：`--es preview` 播放 1.44 MB 真实 MP4 素材，播放中 `su 0 ls -l
+/proc/<probe>/fd` 里**没有任何** `lspd` 路径（唯一命中 "locationinfo" 的是 probe 自己的 `base.apk`），
+同时 `cacheDir` 为空 → 走的是内存数据源那条路。
 
 **2026-12-08 复核**（真机 `2311DRK48C` / Android 16 / 本机 LSPosed 分支）：probe 的 20 项检测
 **`verdict=clean counted=15`** —— `stack=clean`、`forName=absent`、`maps/mounts/procStatus=clean`、

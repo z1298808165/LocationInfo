@@ -37,6 +37,10 @@ internal class CameraFeed(
   private var playerThread: HandlerThread? = null
   private var playerHandler: Handler? = null
   private var pfd: ParcelFileDescriptor? = null
+  /** 内存数据源（优先）：播放期间不持有任何指向远程文件的 fd。 */
+  private var dataSource: android.media.MediaDataSource? = null
+  /** 大素材的临时副本（次选）：中性文件名、放在目标应用自己的 cacheDir，播完即删。 */
+  private var cacheFile: java.io.File? = null
   private var bitmap: Bitmap? = null
   private var stillHandler: Handler? = null
   private var stillTask: Runnable? = null
@@ -104,6 +108,10 @@ internal class CameraFeed(
     quietly { playerThread?.quitSafely() }
     playerThread = null
     playerHandler = null
+    quietly { dataSource?.close() }
+    dataSource = null
+    cacheFile?.let { file -> quietly { file.delete() } }
+    cacheFile = null
     quietly { pfd?.close() }
     pfd = null
     bitmap?.let { quietly { it.recycle() } }
@@ -143,34 +151,34 @@ internal class CameraFeed(
         XLog.i(TAG, "[$label] 视频素材开始播放：${media.name}")
       }
       handler.post {
-        runCatching { openSource(context, media) }
-            .getOrNull()
-            ?.let { descriptor ->
-              pfd = descriptor
-              runCatching {
-                    mediaPlayer.setDataSource(descriptor.fileDescriptor)
-                    mediaPlayer.prepareAsync()
-                  }
-                  .onFailure {
-                    XLog.w(TAG, "[$label] 视频数据源打开失败", it)
-                    stop()
-                  }
-              // 播放位置每 200ms 采一次：拍照按当前时刻截帧，避免为了 getCurrentPosition 直接读跨线程对象
-              handler.post(
-                  object : Runnable {
-                    override fun run() {
-                      quietly {
-                        if (mediaPlayer.isPlaying) positionMs = mediaPlayer.currentPosition.toLong()
-                      }
-                      if (started) handler.postDelayed(this, 200L)
-                    }
-                  }
-              )
+        val source = openVideoSource(context, media)
+        if (source == null) {
+          XLog.w(TAG, "[$label] 拿不到素材的数据源")
+          stop()
+          return@post
+        }
+        dataSource = source.dataSource
+        cacheFile = source.cacheFile
+        pfd = source.descriptor
+        runCatching {
+              source.attachTo(mediaPlayer)
+              mediaPlayer.prepareAsync()
             }
-            ?: run {
-              XLog.w(TAG, "[$label] 拿不到素材的文件描述符")
+            .onFailure {
+              XLog.w(TAG, "[$label] 视频数据源打开失败", it)
               stop()
             }
+        // 播放位置每 200ms 采一次：拍照按当前时刻截帧，避免为了 getCurrentPosition 直接读跨线程对象
+        handler.post(
+            object : Runnable {
+              override fun run() {
+                quietly {
+                  if (mediaPlayer.isPlaying) positionMs = mediaPlayer.currentPosition.toLong()
+                }
+                if (started) handler.postDelayed(this, 200L)
+              }
+            }
+        )
       }
       true
     } catch (t: Throwable) {
@@ -224,12 +232,123 @@ internal class CameraFeed(
         .getOrNull()
   }
 
+  /**
+   * 视频素材的数据源，按「痕迹从小到大」三选一。
+   *
+   * 为什么要分三种：`MediaPlayer` 直接吃远程 fd（`/data/adb/lspd/…`）时，播放期间 `/proc/self/fd` 里的 `readlink`
+   * 会把这路径露给目标应用 —— 这是 1.2.0 起就存在的隐身缺口。
+   */
+  private class VideoSource(
+      val dataSource: android.media.MediaDataSource? = null,
+      val cacheFile: java.io.File? = null,
+      val descriptor: ParcelFileDescriptor? = null,
+  ) {
+    fun attachTo(mp: MediaPlayer) {
+      val memory = dataSource
+      val file = cacheFile
+      val remote = descriptor
+      when {
+        memory != null -> mp.setDataSource(memory)
+        file != null -> mp.setDataSource(file.absolutePath)
+        remote != null -> mp.setDataSource(remote.fileDescriptor)
+        else -> error("no video source")
+      }
+    }
+  }
+
+  /** 从内存喂 `MediaPlayer`：不占 fd、不落文件。 */
+  private class MaterialDataSource(private val bytes: ByteArray) : android.media.MediaDataSource() {
+    override fun getSize(): Long = bytes.size.toLong()
+
+    override fun readAt(position: Long, buffer: ByteArray, offset: Int, size: Int): Int {
+      if (position < 0L || position >= bytes.size) return -1
+      val count = minOf(size.toLong(), bytes.size - position).toInt()
+      System.arraycopy(bytes, position.toInt(), buffer, offset, count)
+      return count
+    }
+
+    override fun close() = Unit
+  }
+
+  /**
+   * 打开视频素材：内存数据源 → 目标应用 cache 里的临时副本 → 直接读远程 fd（最后兜底）。
+   *
+   * 前两种都会**立刻关掉**远程 fd，所以播放期间 `/proc/self/fd` 里没有 lspd 路径。
+   */
+  private fun openVideoSource(context: Context, media: CameraMedia): VideoSource? {
+    val bytes = readMaterialBytes(context, media)
+    if (bytes != null) return VideoSource(dataSource = MaterialDataSource(bytes))
+    val cached = copyMaterialToCache(context, media)
+    if (cached != null) return VideoSource(cacheFile = cached)
+    val descriptor = openSource(context, media) ?: return null
+    XLog.w(TAG, "[$label] 素材过大且写不了 cache：退回直接读远程文件（/proc/self/fd 会看到 lspd 路径）")
+    return VideoSource(descriptor = descriptor)
+  }
+
+  /** 整块读出素材；超过 [MAX_IN_MEMORY_BYTES] 或实际大小超出声明时返回 null（不在目标进程里堆几十 MB）。 */
+  private fun readMaterialBytes(context: Context, media: CameraMedia): ByteArray? {
+    if (media.sizeBytes <= 0L || media.sizeBytes > MAX_IN_MEMORY_BYTES) return null
+    val descriptor = openSource(context, media) ?: return null
+    return runCatching {
+          descriptor.use { pfd ->
+            java.io.FileInputStream(pfd.fileDescriptor).use { input ->
+              val out = java.io.ByteArrayOutputStream(media.sizeBytes.toInt())
+              val chunk = ByteArray(COPY_BUFFER_BYTES)
+              var total = 0L
+              while (total <= MAX_IN_MEMORY_BYTES) {
+                val read = input.read(chunk)
+                if (read <= 0) break
+                total += read
+                out.write(chunk, 0, read)
+              }
+              if (total > MAX_IN_MEMORY_BYTES) null else out.toByteArray()
+            }
+          }
+        }
+        .getOrNull()
+  }
+
+  /** 流式复制到目标应用自己的 `cacheDir`（中性文件名），失败返回 null。 */
+  private fun copyMaterialToCache(context: Context, media: CameraMedia): java.io.File? {
+    val extension = media.fileName.substringAfterLast('.', "bin").take(5)
+    val name = "media_" + Integer.toHexString(media.id.hashCode()) + "." + extension
+    val file = java.io.File(context.cacheDir, name)
+    val descriptor = openSource(context, media) ?: return null
+    val copied =
+        runCatching {
+              descriptor.use { pfd ->
+                java.io.FileInputStream(pfd.fileDescriptor).use { input ->
+                  java.io.FileOutputStream(file, false).use { output ->
+                    input.copyTo(output, COPY_BUFFER_BYTES)
+                  }
+                }
+              }
+              true
+            }
+            .getOrDefault(false)
+    if (!copied || file.length() <= 0L) {
+      file.delete()
+      return null
+    }
+    return file
+  }
+
   companion object {
     private const val TAG = "CamFeed"
     private const val STILL_INTERVAL_MS = 250L
 
     /** 静止图最长边上限：再大对预览没有意义，只会爆 GL 纹理内存。 */
     private const val MAX_STILL_PX = 1920
+
+    /** 复制素材用的缓冲区。 */
+    private const val COPY_BUFFER_BYTES = 64 * 1024
+
+    /**
+     * 视频素材走「内存数据源」的上限。
+     *
+     * 超了就不进内存：目标进程里堆几十 MB 会把应用拖进 GC/OOM（和录像覆盖那边同理），改走 cacheDir 临时副本。 12 MB 覆盖了绝大多数「用来做虚拟摄像头的短视频」。
+     */
+    private const val MAX_IN_MEMORY_BYTES = 12L * 1024 * 1024
 
     /**
      * 打开素材：只走 LSPosed 远程文件（`openRemoteFile`），同进程再兜底本地文件。

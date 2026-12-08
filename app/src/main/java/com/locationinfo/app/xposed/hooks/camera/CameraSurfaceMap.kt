@@ -79,16 +79,39 @@ internal object CameraSurfaceMap {
   @Volatile private var bypassed = false
 
   /**
-   * 本进程里已经证明「这台机器/这个应用接管不了预览」：之后一律放行真实相机。
+   * 本进程里已经证明「这台机器/这个应用接管不了预览」的**摄像头 id**。
    *
-   * 为什么必须记到进程级：真机 MTK（Redmi 13C / HyperOS 实测）上，会话被改写后 `endConfigure` 返回 `Function not implemented
-   * (-38)`，而且**同一台相机关掉之前连「用原始 Surface 重试」也会失败** —— 应用只能关掉相机重开。若 `CameraDeviceImpl.close()`
-   * 时把标记一起清掉，应用每次开相机都会再失败一次， 用户看到的就是「开了实验开关后相机彻底打不开」。
+   * 为什么按 id 记而不是一个布尔：一台手机前后摄能力不同，后置被拒不代表前置也不行；记成进程级布尔会让 前置白白失去接管机会。拿不到 id（Camera1 / 未知）时才退回
+   * [hijackUnsupported] 这个进程级兜底。
+   *
+   * 为什么必须跨 `CameraDevice.close()` 保留：真机 MTK（HyperOS / Android 16 实测）上会话被改写后 `endConfigure` 返回
+   * `Function not implemented (-38)`，而且**同一台相机关掉之前连「用原始 Surface 重试」 也会失败**。若 close
+   * 时把标记清掉，应用每次开相机都会失败一次，用户看到的就是「开了实验开关后相机彻底打不开」。
    */
+  private val unsupportedCameras = HashSet<String>(2)
+
   @Volatile private var hijackUnsupported = false
 
   /** 本次相机是否已放弃接管（`onConfigureFailed` 之后）。 */
   @Synchronized fun isBypassed(): Boolean = bypassed
+
+  /** 这个摄像头是否已被证明接管不了（null = 不知道是哪个摄像头，退回进程级标记）。 */
+  @Synchronized
+  fun isUnsupported(cameraId: String?): Boolean =
+      if (cameraId != null) unsupportedCameras.contains(cameraId) else hijackUnsupported
+
+  /** 记录「这个摄像头接管不了」；[cameraId] 为 null 时记到进程级。 */
+  @Synchronized
+  fun noteUnsupported(cameraId: String?, reason: String) {
+    if (cameraId != null) {
+      if (!unsupportedCameras.add(cameraId)) return
+      XLog.w(TAG, "摄像头 $cameraId 接管不了（$reason）：之后不再尝试，拍照/录像替换不受影响")
+    } else {
+      if (hijackUnsupported) return
+      hijackUnsupported = true
+      XLog.w(TAG, "接管不了且拿不到 camera id（$reason）：本进程内不再尝试")
+    }
+  }
 
   /** 能力开关 + 至少一个可用素材 + 没被证明不支持 + 本次会话没被放弃时才接管（否则一律放行真实相机）。 */
   @Synchronized

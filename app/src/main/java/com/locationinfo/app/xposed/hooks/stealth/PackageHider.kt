@@ -52,6 +52,14 @@ internal object PackageHider {
     plan.on(pm, "queryIntentServices", "pkg.queryServices") { chain -> onList(chain) }
     plan.on(pm, "queryBroadcastReceivers", "pkg.queryReceivers") { chain -> onList(chain) }
     plan.on(pm, "queryIntentContentProviders", "pkg.queryProviders") { chain -> onList(chain) }
+    // 按 Intent / 按名取启动入口：这类接口「解析不到」时本来就返回 null，不需要抛异常，
+    // 因此连异常消息都不会带痕迹（比改包名抛 NameNotFound 更干净）。
+    plan.on(pm, "resolveActivity", "pkg.resolveActivity") { chain -> onResolve(chain) }
+    plan.on(pm, "resolveService", "pkg.resolveService") { chain -> onResolve(chain) }
+    plan.on(pm, "getLaunchIntentForPackage", "pkg.launchIntent") { chain -> onNameNull(chain) }
+    plan.on(pm, "getLeanbackLaunchIntentForPackage", "pkg.leanbackIntent") { chain ->
+      onNameNull(chain)
+    }
 
     val am = "android.app.ActivityManager"
     plan.on(am, "getRunningAppProcesses", "pkg.runningProcesses") { chain -> onList(chain) }
@@ -75,6 +83,27 @@ internal object PackageHider {
     val rewritten = args.toTypedArray()
     rewritten[0] = absentPackageFor(pkg)
     return chain.proceed(rewritten)
+  }
+
+  /**
+   * 按 Intent 解析（`resolveActivity` / `resolveService`）：Intent 点名隐藏包时当作「解析不到」，返回 null。
+   *
+   * 返回 null 是这些接口**本来就允许**的结果，不需要伪造异常，也不会在消息里留下任何包名。
+   */
+  private fun onResolve(chain: XposedInterface.Chain): Any? {
+    if (!Stealth.packages()) return chain.proceed()
+    val intent = chain.args.getOrNull(0) as? android.content.Intent ?: return chain.proceed()
+    val pkg = intent.`package` ?: return chain.proceed()
+    if (!isHidden(pkg)) return chain.proceed()
+    return null
+  }
+
+  /** 按包名取启动 Intent（`getLaunchIntentForPackage` 等）：隐藏包返回 null。 */
+  private fun onNameNull(chain: XposedInterface.Chain): Any? {
+    if (!Stealth.packages()) return chain.proceed()
+    val pkg = chain.args.getOrNull(0) as? String ?: return chain.proceed()
+    if (!isHidden(pkg)) return chain.proceed()
+    return null
   }
 
   /**

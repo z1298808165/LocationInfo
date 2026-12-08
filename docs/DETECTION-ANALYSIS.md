@@ -80,7 +80,7 @@ Java 层信号（`Location` 三类 + `Settings.Secure` + 包列表）我们已�
 | `Settings.Secure.getString/getInt("mock_location")` | ✅ 本轮新增 `HiddenSignals` |
 | `AppOpsManager.checkOp*("android:mock_location")` → `MODE_ERRORED` | ✅ 本轮新增 |
 | `Class.forName("de.robv…")` / `XposedBridge.jar` 资源 | ⚠️ 有 Hook；**部分 LSPosed 分支吞 hooker 异常**，这类环境无效（见 CONTRACTS） |
-| 包列表 / `getPackageInfo` / `getPackageUid`（xposed installer、magisk、本模块） | ✅ `PackageHider`：列表类接口摘除；**单包查询不再自己抛异常**，而是换成一个不存在的包名让 framework 抛 `NameNotFoundException`（自己抛会被吞 hooker 异常的 LSPosed 分支吃掉）。`getPackageUid` / `getPackageGids` 同批覆盖 —— 只藏 `getPackageInfo` 会留下「查包名没有、查 uid 有」的矛盾（2026-12-08 复测真机 `verdict=clean`） |
+| 包列表 / `getPackageInfo` / `getPackageUid` / `resolveActivity` / 启动入口（xposed installer、magisk、本模块） | ✅ `PackageHider`：列表类接口摘除；**单包查询不再自己抛异常**，而是换成一个不存在的包名让 framework 抛 `NameNotFoundException`（自己抛会被吞 hooker 异常的 LSPosed 分支吃掉）。`getPackageUid` / `getPackageGids` 同批覆盖（只藏 `getPackageInfo` 会留下「查包名没有、查 uid 有」的矛盾）；`resolveActivity` / `resolveService` / `getLaunchIntentForPackage` 直接返回 null —— 这些接口「解析不到」本来就返回 null，连异常消息都不会留（2026-12-08 复测真机 `verdict=clean`） |
 | `getprop test-keys / ro.debuggable`、`SystemProperties`、`Build.TAGS` | ✅ Java 层；❌ native `__system_property_get` |
 | `/proc/self/maps`（liblspd / 模块 dex）、`/proc/self/status` TracerPid | ✅ Java `FileInputStream`；❌ native `fopen` |
 | `/proc/self/{mounts,mountinfo}`、`cat /proc/mounts \| grep magisk` | ✅ 本轮新增（`ProcFilter` + `ShellGuard`） |
