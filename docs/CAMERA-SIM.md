@@ -114,9 +114,17 @@ HAL 都会 `onConfigureFailed`，应用直接报“相机打开失败”）。
 - **`OutputConfiguration` 的 Surface 字段要两种都探测**：Android 15 实测只有 `mSurfaces`（List，共享输出），
   没有 `mSurface`。只找 `mSurface` 会让会话改写「静默跳过」→ addTarget 换了假 Surface、会话输出没换 →
   HAL 拒绝配置 → 应用报「相机打开失败」。见 `Camera2Hooks.surfaceField / surfacesField`。
-- **接管失败必须能回退**：会话回调被包了一层，`onConfigureFailed` 时撤销改写、让本次相机设备不再接管
-  （`CameraSurfaceMap.bypassCurrentDevice`），并用原始参数重新调一次原方法。宁可这次没替换，也不能让应用
-  用不了相机。
+- **接管失败必须能回退**：会话回调被包了一层，`onConfigureFailed` 时先 `markBypassed`（只置标记、不拆假
+  Surface）→ **把已经写进应用 `CaptureRequest.Builder` 的假目标改回真实 Surface** → 撤销会话改写 → 延后
+  `RETRY_FALLBACK_DELAY_MS` 用原始参数重调原方法；重试也失败才 `bypassCurrentDevice` 清理并把失败交回应用。
+  宁可这次没替换，也不能让应用用不了相机。
+- **请求目标还原必须走公开 API**（真机 Android 16 实测）：`addTarget` 在「创建会话」之前就把目标换成了假
+  Surface，会话被 HAL 拒绝后这些目标必须改回去，否则应用在 `onConfigured` 里 `setRepeatingRequest` 会抛
+  `IllegalArgumentException: target not part of session`（相机照样打不开）。原来靠隐藏的
+  `CaptureRequest.Builder(CaptureRequest)` 复制一份再改，**这台机器上拿不到该构造器**
+  （日志 `拿不到 CaptureRequest.Builder(CaptureRequest) 构造器`），于是改成记录「Builder → (假 Surface,
+  原 Surface)」并在失败时用公开的 `removeTarget` / `addTarget` 原地改回去；隐藏构造器那条只留作
+  「应用提前 build 过请求」的兜底。
 - 渲染走 `GL_TEXTURE_EXTERNAL_OES` + `samplerExternalOES`，旋转 / 镜像在顶点矩阵里做，
   **不改原始文件**，改角度也不需要重开播放器。
 
@@ -229,6 +237,30 @@ adb shell am start -n com.locationinfo.probe/.CameraProbeActivity --es record 1 
 
 同一次跑动还确认了 Hook 数量与其它能力不受影响：`camera: 29`、`location: 33`、`stealth: 63`、`wifi: 19`、
 `ble: 12`、`cellular: 26`、`nfc: 17` 条声明全部装上。
+
+**2026-12-08 真机复测 #2（Redmi 2311DRK48C / HyperOS / Android 16 / KernelSU + LSPosed）**
+
+| 项 | 结果 | 证据 |
+| --- | --- | --- |
+| 拍照替换（「预览也替换」关，即默认） | ✅ | `[Cam2] 拍照结果已替换为素材画面：6162 字节`；probe 侧 JPEG `mean=255,0,254`（素材是纯品红，不是真实场景） |
+| 录像成品替换 | ✅ | `[CamRecord] 录像成品已替换为素材：动态录屏（1295902 -> 115768 字节）`；`sha256sum files/clips/clip1.mp4` 与素材 `video2.mp4` 完全相同（`d175c2a1…2e6e2c`）；目录里无 `.li-tmp` 残留 |
+| 带编码器输出的会话不被改写 | ✅ | `camera2 session configured outputs=2` → `recorder started` → `recorder stopped bytes=115768` |
+| 预览替换（实验开关打开） | ⚠️ 平台拒绝，已按设计回退 | `CAMERA_ERROR (3): endConfigure:916: Error configuring streams: Function not implemented (-38)` → `会话配置失败，本次不再接管相机（onConfigureFailed），回退真实相机` → `这台机器接管不了预览…本进程内不再尝试` |
+
+**MTK + HyperOS 上「预览替换」不可用的两个真机问题（本轮修掉）**
+
+1. **回退重试传错了输出列表**：`interceptCreateSession` 里 `originalArgs[listIndex] = rewritten` 把「回退用的参数」
+   也写成了**改写后的假 Surface**，于是「回退真实相机」重试出来的会话里还是假 Surface —— 应用随后
+   `setRepeatingRequest` 抛 `IllegalArgumentException: target not part of session`，相机照样打不开。
+   现在回退参数始终是应用原本的列表（`retryArgs`）。
+2. **请求目标还原依赖隐藏构造器**：`CaptureRequest.Builder(CaptureRequest)` 在这台机器上拿不到（日志
+   `拿不到 CaptureRequest.Builder(CaptureRequest) 构造器`），而 `addTarget` 早已把应用 Builder 里的目标换成
+   假 Surface。改成记录「Builder → (假 Surface, 原 Surface)」，失败时用公开的 `removeTarget` / `addTarget`
+   原地改回（隐藏构造器那条只留作 `build()` 过早的兜底）。
+
+另外两条行为收敛：回退成功后立刻 `releaseHijack()` 停掉素材渲染（否则会和真实预览抢同一个 Surface、画面
+来回闪）；一旦「回退也失败」，本进程内记 `hijackUnsupported`，**不再尝试**改写会话 —— 这台 MTK 机器上失败
+之后连「用原始 Surface 立即重试」都会被 HAL 拒绝（`-38`），只能关掉相机重开，所以必须避免每次开相机都失败一次。
 
 ## 8.5 隐身面：这个功能会不会暴露模块
 

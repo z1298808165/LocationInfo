@@ -304,9 +304,13 @@ Hook 侧统一通过 `ModuleState.featureEnabled(SimFeature.X, pkg)` 与
 - **`ImageReader` 的 Surface 一律保留真实**：拍照要靠真实采集流程，只在
   `acquireNextImage` / `acquireLatestImage` 之后覆盖 JPEG 的 plane buffer。
 - **接管失败必须能回退**：包装会话回调，`onConfigureFailed` 时先 `markBypassed`（只置标记、**不拆**假
-  Surface，拆了重试会报 `Surface was abandoned`）→ 撤销改写 → 延后 `RETRY_FALLBACK_DELAY_MS` 用原始
-  参数重调原方法；重试也失败再 `bypassCurrentDevice` 清理并把失败交回应用。本次相机设备之后一律放行
-  真实相机。
+  Surface，拆了重试会报 `Surface was abandoned`）→ `revertRememberedTargets` 把应用 `CaptureRequest.Builder`
+  里的假目标改回真实 Surface → 撤销改写 → 延后 `RETRY_FALLBACK_DELAY_MS` 用原始参数重调原方法；重试也失败
+  再 `bypassCurrentDevice` 清理并把失败交回应用。本次相机设备之后一律放行真实相机。
+- **请求目标还原只能用公开 API**：`CaptureRequest.Builder(CaptureRequest)` 这个隐藏构造器在真机
+  Android 16 上拿不到，所以还原走「记录 Builder → (假 Surface, 原 Surface)，失败时 `removeTarget` +
+  `addTarget` 原地改回」；不还原的话应用会在 `setRepeatingRequest` 抛 `target not part of session`，
+  表现还是「相机打不开」。
 - 假预览面固定 `1280×720`（`CameraSurfaceMap.PREVIEW_WIDTH/HEIGHT`）：应用 Surface 的尺寸读不到，
   改写失败时整体放弃，不做「半套替换」。
 

@@ -78,13 +78,26 @@ internal object CameraSurfaceMap {
    */
   @Volatile private var bypassed = false
 
+  /**
+   * 本进程里已经证明「这台机器/这个应用接管不了预览」：之后一律放行真实相机。
+   *
+   * 为什么必须记到进程级：真机 MTK（Redmi 13C / HyperOS 实测）上，会话被改写后 `endConfigure` 返回 `Function not implemented
+   * (-38)`，而且**同一台相机关掉之前连「用原始 Surface 重试」也会失败** —— 应用只能关掉相机重开。若 `CameraDeviceImpl.close()`
+   * 时把标记一起清掉，应用每次开相机都会再失败一次， 用户看到的就是「开了实验开关后相机彻底打不开」。
+   */
+  @Volatile private var hijackUnsupported = false
+
   /** 本次相机是否已放弃接管（`onConfigureFailed` 之后）。 */
   @Synchronized fun isBypassed(): Boolean = bypassed
 
-  /** 能力开关 + 至少一个可用素材 + 本次会话没被放弃时才接管（否则一律放行真实相机）。 */
+  /** 能力开关 + 至少一个可用素材 + 没被证明不支持 + 本次会话没被放弃时才接管（否则一律放行真实相机）。 */
   @Synchronized
   fun shouldHijack(): Boolean =
-      !bypassed && isEnabled() && previewReplaceEnabled() && activeMedia() != null
+      !bypassed &&
+          !hijackUnsupported &&
+          isEnabled() &&
+          previewReplaceEnabled() &&
+          activeMedia() != null
 
   /** 预览替换是实验性开关（默认关）：关了只替换拍照/录像的成品，不动相机会话。 */
   private fun previewReplaceEnabled(): Boolean =
@@ -106,6 +119,24 @@ internal object CameraSurfaceMap {
   @Synchronized
   fun bypassCurrentDevice(reason: String) {
     markBypassed(reason)
+    if (!hijackUnsupported) {
+      hijackUnsupported = true
+      XLog.w(TAG, "这台机器接管不了预览（回退也失败，$reason）：本进程内不再尝试，拍照/录像替换不受影响")
+    }
+    for (entry in entries.toList()) stopEntry(entry)
+    entries.clear()
+  }
+
+  /**
+   * 回退成功（真实相机会话已经配置好）后调用：停掉我们的渲染链路并放掉假 Surface。
+   *
+   * 为什么要单独一个：`markBypassed` 阶段必须保留假 Surface 撑过「重试创建会话」（拆了会报 `Surface was
+   * abandoned`）；但一旦真实会话配好了，还留着渲染链路就会和真实预览抢同一个应用 Surface， 画面上会出现素材与真实画面来回闪。
+   */
+  @Synchronized
+  fun releaseHijack(reason: String) {
+    if (entries.isEmpty()) return
+    XLog.i(TAG, "已回退真实相机，停止素材渲染（$reason）")
     for (entry in entries.toList()) stopEntry(entry)
     entries.clear()
   }
