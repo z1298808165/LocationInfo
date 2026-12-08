@@ -279,10 +279,12 @@ object CellularHooks {
       val ok =
           try {
             method.isAccessible = true
-            when (method.parameterCount) {
-              1 -> method.invoke(callback, infos)
-              2 -> method.invoke(callback, 0, infos)
-              else -> null
+            // 已知两个重载；其它参数个数的重载不调用（保持原来的行为），不写 `else -> null` 这种无用表达式
+            val arity = method.parameterCount
+            if (arity == 1) {
+              method.invoke(callback, infos)
+            } else if (arity == 2) {
+              method.invoke(callback, 0, infos)
             }
             true
           } catch (t: Throwable) {

@@ -9,6 +9,7 @@ import com.locationinfo.app.core.geo.GeoPoint
 import com.locationinfo.app.core.geo.wrapLongitude
 import com.locationinfo.app.core.model.CoordSysOption
 import com.locationinfo.app.core.model.LocationFix
+import com.locationinfo.app.core.util.quietly
 import com.locationinfo.app.xposed.ModuleState
 import com.locationinfo.app.xposed.util.HiddenApi
 import com.locationinfo.app.xposed.util.Reflect
@@ -75,7 +76,7 @@ object LocationFactory {
    */
   fun markNotMock(location: Location) {
     var cleared = false
-    runCatching {
+    quietly {
       val setter =
           HiddenApi.withExemption {
             Reflect.method(Location::class.java, "setMock", Boolean::class.javaPrimitiveType!!)
@@ -85,11 +86,11 @@ object LocationFactory {
         cleared = true
       }
     }
-    if (!cleared) runCatching { location.setMock(false) }
+    if (!cleared) quietly { location.setMock(false) }
 
     // extras 里的 mock 标记同样要清掉：不少 SDK 直接读 extras 判断真假
-    runCatching {
-      val extras = location.getExtras() ?: return@runCatching
+    quietly {
+      val extras = location.getExtras() ?: return@quietly
       val copy = Bundle(extras)
       var removed = false
       for (key in MOCK_EXTRA_KEYS) {
@@ -167,12 +168,12 @@ object LocationFactory {
     // 垂直 / 速度 / 方位精度是 API 26+ 的公开 setter；个别 ROM 会抛，逐个兜底。
     // 0 表示“未知”，此时宁可不设，也不要谎报 0（0 精度会被风控当成可疑数据）。
     val vertical = if (fix.verticalAccuracy > 0f) fix.verticalAccuracy else accuracy
-    runCatching { location.setVerticalAccuracyMeters(vertical) }
+    quietly { location.setVerticalAccuracyMeters(vertical) }
     if (fix.speedAccuracy > 0f) {
-      runCatching { location.setSpeedAccuracyMetersPerSecond(fix.speedAccuracy) }
+      quietly { location.setSpeedAccuracyMetersPerSecond(fix.speedAccuracy) }
     }
     if (fix.bearingAccuracy > 0f) {
-      runCatching { location.setBearingAccuracyDegrees(fix.bearingAccuracy) }
+      quietly { location.setBearingAccuracyDegrees(fix.bearingAccuracy) }
     }
 
     markNotMock(location)

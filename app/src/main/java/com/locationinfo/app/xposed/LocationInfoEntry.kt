@@ -3,6 +3,7 @@ package com.locationinfo.app.xposed
 import android.util.Log
 import com.locationinfo.app.BuildConfig
 import com.locationinfo.app.core.model.ConfigKeys
+import com.locationinfo.app.core.util.quietly
 import com.locationinfo.app.xposed.util.HiddenApi
 import com.locationinfo.app.xposed.util.XLog
 import io.github.libxposed.api.XposedModule
@@ -53,7 +54,7 @@ class LocationInfoEntry : XposedModule() {
       return
     }
     // Hidden API exemption must happen before any reflective construction of framework objects.
-    runCatching { HiddenApi.ensureExempt() }
+    quietly { HiddenApi.ensureExempt() }
     val context =
         HookContext(
             module = this,
@@ -101,7 +102,7 @@ class LocationInfoEntry : XposedModule() {
     } else {
       ModuleState.attachWithoutPrefs("android")
     }
-    runCatching { HiddenApi.ensureExempt() }
+    quietly { HiddenApi.ensureExempt() }
     val context =
         HookContext(
             module = this,

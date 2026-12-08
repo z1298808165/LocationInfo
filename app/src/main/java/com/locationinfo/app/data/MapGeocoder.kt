@@ -5,6 +5,7 @@ import com.locationinfo.app.core.geo.CoordinateTransforms
 import com.locationinfo.app.core.geo.GeoPoint
 import com.locationinfo.app.core.model.GeocodeProvider
 import com.locationinfo.app.core.model.MapConfig
+import com.locationinfo.app.core.util.quietly
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
@@ -259,7 +260,7 @@ object MapGeocoder {
       AppLog.add("Map", "请求失败: ${t.javaClass.simpleName}")
       null
     } finally {
-      runCatching { connection?.disconnect() }
+      quietly { connection?.disconnect() }
     }
   }
 }

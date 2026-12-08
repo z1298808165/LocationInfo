@@ -1,6 +1,7 @@
 package com.locationinfo.app.data
 
 import com.locationinfo.app.core.geo.GeoPoint
+import com.locationinfo.app.core.util.quietly
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
@@ -138,7 +139,7 @@ object OsmGeocoder {
       AppLog.add("Geo", "搜索失败: ${t.javaClass.simpleName}")
       null
     } finally {
-      runCatching { connection?.disconnect() }
+      quietly { connection?.disconnect() }
     }
   }
 }

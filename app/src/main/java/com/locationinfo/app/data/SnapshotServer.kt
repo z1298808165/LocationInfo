@@ -5,6 +5,7 @@ import android.net.LocalSocket
 import com.locationinfo.app.core.model.AppConfig
 import com.locationinfo.app.core.model.AppJson
 import com.locationinfo.app.core.model.SimTick
+import com.locationinfo.app.core.util.quietly
 import kotlin.concurrent.thread
 import org.json.JSONObject
 
@@ -36,7 +37,7 @@ object SnapshotServer {
           val client = server.accept()
           handle(client)
         } catch (t: Throwable) {
-          runCatching { server?.close() }
+          quietly { server?.close() }
           server = null
           Thread.sleep(500)
         }
@@ -45,7 +46,7 @@ object SnapshotServer {
   }
 
   private fun handle(client: LocalSocket) {
-    runCatching {
+    quietly {
       client.soTimeout = 800
       val payload =
           JSONObject().apply {
@@ -55,6 +56,6 @@ object SnapshotServer {
       client.outputStream.write(payload.toString().toByteArray())
       client.outputStream.flush()
     }
-    runCatching { client.close() }
+    quietly { client.close() }
   }
 }

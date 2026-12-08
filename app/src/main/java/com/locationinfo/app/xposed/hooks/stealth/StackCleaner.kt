@@ -50,9 +50,7 @@ internal object StackCleaner {
           "HookBridge",
       )
 
-  private val FRAME_TEMPLATE: Array<StackTraceElement> =
-      java.lang.reflect.Array.newInstance(StackTraceElement::class.java, 0)
-          as Array<StackTraceElement>
+  private val FRAME_TEMPLATE: Array<StackTraceElement> = emptyArray()
 
   fun declare(plan: HookPlan) {
     plan.on("java.lang.Throwable", "getStackTrace", "trace.get") { chain -> filter(chain) }

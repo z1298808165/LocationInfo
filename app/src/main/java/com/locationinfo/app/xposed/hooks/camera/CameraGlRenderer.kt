@@ -13,6 +13,7 @@ import android.opengl.Matrix
 import android.os.Handler
 import android.os.HandlerThread
 import android.view.Surface
+import com.locationinfo.app.core.util.quietly
 import com.locationinfo.app.xposed.util.XLog
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -107,7 +108,7 @@ internal class CameraGlRenderer(private val outputSurface: Surface, private val 
         latch.countDown()
       }
     }
-    runCatching { latch.await(3, java.util.concurrent.TimeUnit.SECONDS) }
+    quietly { latch.await(3, java.util.concurrent.TimeUnit.SECONDS) }
     if (!ready) {
       release()
       return false
@@ -169,9 +170,9 @@ internal class CameraGlRenderer(private val outputSurface: Surface, private val 
     if (released) return
     released = true
     ready = false
-    runCatching { handler?.post { releaseInternal() } }
-    runCatching { thread?.quitSafely() }
-    runCatching { thread?.join(1000) }
+    quietly { handler?.post { releaseInternal() } }
+    quietly { thread?.quitSafely() }
+    quietly { thread?.join(1000) }
     thread = null
     handler = null
   }
@@ -283,7 +284,7 @@ internal class CameraGlRenderer(private val outputSurface: Surface, private val 
   private fun rebuildWindowSurface(reason: String) {
     if (display == EGL14.EGL_NO_DISPLAY) return
     if (windowSurface != EGL14.EGL_NO_SURFACE) {
-      runCatching {
+      quietly {
         EGL14.eglMakeCurrent(
             display,
             EGL14.EGL_NO_SURFACE,
@@ -291,7 +292,7 @@ internal class CameraGlRenderer(private val outputSurface: Surface, private val 
             EGL14.EGL_NO_CONTEXT,
         )
       }
-      runCatching { EGL14.eglDestroySurface(display, windowSurface) }
+      quietly { EGL14.eglDestroySurface(display, windowSurface) }
       windowSurface = EGL14.EGL_NO_SURFACE
     }
     val chosen = config ?: return
@@ -305,7 +306,7 @@ internal class CameraGlRenderer(private val outputSurface: Surface, private val 
       return
     }
     windowSurface = created
-    runCatching { makeCurrent() }
+    quietly { makeCurrent() }
     val size = IntArray(1)
     EGL14.eglQuerySurface(display, windowSurface, EGL14.EGL_WIDTH, size, 0)
     windowWidth = size[0]
@@ -491,16 +492,16 @@ internal class CameraGlRenderer(private val outputSurface: Surface, private val 
   }
 
   private fun releaseInternal() {
-    runCatching { inputSurfaceTexture?.setOnFrameAvailableListener(null) }
-    runCatching { inputSurface?.release() }
-    runCatching { inputSurfaceTexture?.release() }
+    quietly { inputSurfaceTexture?.setOnFrameAvailableListener(null) }
+    quietly { inputSurface?.release() }
+    quietly { inputSurfaceTexture?.release() }
     for (drain in drains) {
-      runCatching { drain.setOnFrameAvailableListener(null) }
-      runCatching { drain.release() }
+      quietly { drain.setOnFrameAvailableListener(null) }
+      quietly { drain.release() }
     }
     drains.clear()
     if (display != EGL14.EGL_NO_DISPLAY) {
-      runCatching {
+      quietly {
         EGL14.eglMakeCurrent(
             display,
             EGL14.EGL_NO_SURFACE,
@@ -509,14 +510,14 @@ internal class CameraGlRenderer(private val outputSurface: Surface, private val 
         )
       }
       if (windowSurface != EGL14.EGL_NO_SURFACE) {
-        runCatching { EGL14.eglDestroySurface(display, windowSurface) }
+        quietly { EGL14.eglDestroySurface(display, windowSurface) }
         windowSurface = EGL14.EGL_NO_SURFACE
       }
       if (context != EGL14.EGL_NO_CONTEXT) {
-        runCatching { EGL14.eglDestroyContext(display, context) }
+        quietly { EGL14.eglDestroyContext(display, context) }
         context = EGL14.EGL_NO_CONTEXT
       }
-      runCatching { EGL14.eglTerminate(display) }
+      quietly { EGL14.eglTerminate(display) }
       display = EGL14.EGL_NO_DISPLAY
     }
   }

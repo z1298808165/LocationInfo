@@ -1,3 +1,5 @@
+@file:Suppress("DEPRECATION") // Camera1 整个 API 都已废弃，但目标应用仍在用，Hook 必须按原签名来
+
 package com.locationinfo.app.xposed.hooks.camera
 
 import android.graphics.Canvas
@@ -6,6 +8,7 @@ import android.graphics.SurfaceTexture
 import android.hardware.Camera
 import android.view.Surface
 import android.view.SurfaceHolder
+import com.locationinfo.app.core.util.quietly
 import com.locationinfo.app.xposed.HookContext
 import com.locationinfo.app.xposed.util.XLog
 import io.github.libxposed.api.XposedInterface
@@ -77,9 +80,9 @@ internal object Camera1Hooks {
             appTexture = incoming
             appHolder = null
             // 应用的 SurfaceTexture 尺寸必须和相机预览一致，否则 GL 输出会被拉伸
-            runCatching { incoming.setDefaultBufferSize(size.first, size.second) }
+            quietly { incoming.setDefaultBufferSize(size.first, size.second) }
             val output = Surface(incoming)
-            textureSurface?.let { runCatching { it.release() } }
+            textureSurface?.let { quietly { it.release() } }
             textureSurface = output
             stopFeed()
             val started =
@@ -191,7 +194,7 @@ internal object Camera1Hooks {
     val method =
         ctx.method(cameraClass, "setDisplayOrientation", Int::class.javaPrimitiveType!!) ?: return
     ctx.hook(method, "camera1.setDisplayOrientation") { chain: XposedInterface.Chain ->
-      runCatching {
+      quietly {
         val degrees = chain.getArg(0) as? Int ?: 0
         XLog.d(TAG, "setDisplayOrientation=$degrees")
       }
@@ -237,7 +240,7 @@ internal object Camera1Hooks {
         val jpeg = chain.getArg(if (threeArg) 2 else 3) as? Camera.PictureCallback
         val size = previewSizeOf(camera)
         // 先回调快门（应用要靠它播快门音），再在后台线程压图并回调 JPEG
-        runCatching { shutter?.onShutter() }
+        quietly { shutter?.onShutter() }
         photoExecutor.execute {
           val bytes =
               CameraPhotos.jpeg(
@@ -263,12 +266,12 @@ internal object Camera1Hooks {
   // -------------------------------------------------------------------------
 
   private fun stopFeed() {
-    runCatching { feed?.stop() }
+    quietly { feed?.stop() }
     feed = null
   }
 
   private fun releaseTextureSurface() {
-    textureSurface?.let { runCatching { it.release() } }
+    textureSurface?.let { quietly { it.release() } }
     textureSurface = null
   }
 

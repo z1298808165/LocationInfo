@@ -7,6 +7,7 @@ import com.locationinfo.app.core.model.AppJson
 import com.locationinfo.app.core.model.LocationParams
 import com.locationinfo.app.core.model.RunMode
 import com.locationinfo.app.core.model.SimTick
+import com.locationinfo.app.core.util.quietly
 import java.util.UUID
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -102,7 +103,7 @@ object AppStore {
 
   private fun persist(config: AppConfig) {
     if (!::prefs.isInitialized) return
-    runCatching {
+    quietly {
       prefs
           .edit()
           .putString(KEY_CONFIG, AppJson.encodeToString(AppConfig.serializer(), config))

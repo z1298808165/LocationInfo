@@ -17,6 +17,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import com.locationinfo.app.R
+import com.locationinfo.app.core.util.quietly
 import com.locationinfo.app.data.AppLog
 import com.locationinfo.app.ui.components.AppIcon
 import com.locationinfo.app.ui.components.ConfirmDialog
@@ -77,7 +78,7 @@ fun LogScreen(onBack: () -> Unit) {
                       type = "text/plain"
                       putExtra(Intent.EXTRA_TEXT, AppLog.export())
                     }
-                runCatching { context.startActivity(Intent.createChooser(intent, "导出运行日志")) }
+                quietly { context.startActivity(Intent.createChooser(intent, "导出运行日志")) }
               },
           )
           ArrowPreference(

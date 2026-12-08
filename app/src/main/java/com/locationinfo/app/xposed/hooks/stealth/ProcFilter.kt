@@ -194,10 +194,9 @@ internal object ProcFilter {
       cursors[stream] = created
       // 只淘汰最旧的一条：`clear()` 会让其它仍在读的流从 offset 0 重读，内容重复比漏删更可疑
       while (cursors.size > MAX_STREAMS) {
-        val oldest = cursors.keys.iterator()
-        if (!oldest.hasNext()) break
-        oldest.next()
-        oldest.remove()
+        // LinkedHashMap 的键遍历顺序就是插入顺序，删第一个键即淘汰最旧的流
+        val oldestKey = cursors.keys.firstOrNull() ?: break
+        cursors.remove(oldestKey)
       }
     }
     return created

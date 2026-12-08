@@ -9,6 +9,7 @@ import android.media.Image
 import android.media.ImageReader
 import android.os.Build
 import android.view.Surface
+import com.locationinfo.app.core.util.quietly
 import com.locationinfo.app.xposed.HookContext
 import com.locationinfo.app.xposed.ModuleState
 import com.locationinfo.app.xposed.util.XLog
@@ -136,7 +137,7 @@ internal object Camera2Hooks {
     // 排障用：真机上有过「会话创建根本没被拦到 / 被拦到但提前返回」的情况，先把现场记下来
     XLog.d(
         TAG,
-        "会话创建拦截 method=${chain.executable?.name} hijack=${CameraSurfaceMap.shouldHijack()} " +
+        "会话创建拦截 method=${chain.executable.name} hijack=${CameraSurfaceMap.shouldHijack()} " +
             "args=${args.joinToString { it?.javaClass?.simpleName ?: "null" }}",
     )
     if (!CameraSurfaceMap.shouldHijack()) return chain.proceed()
@@ -244,7 +245,7 @@ internal object Camera2Hooks {
       return chain.proceed()
     }
     val originalArgs = chain.getArgs().toTypedArray()
-    val restoreCallback = { runCatching { callbackField.set(configuration, inner) } }
+    val restoreCallback = { quietly { callbackField.set(configuration, inner) } }
     val wrapped =
         wrapSessionCallback(
             original = inner,
@@ -294,13 +295,13 @@ internal object Camera2Hooks {
   ): CameraCaptureSession.StateCallback =
       object : CameraCaptureSession.StateCallback() {
         override fun onConfigured(session: CameraCaptureSession) {
-          runCatching { original.onConfigured(session) }
+          quietly { original.onConfigured(session) }
         }
 
         override fun onConfigureFailed(session: CameraCaptureSession) {
           // 先只置「不再接管」标记 + 还原配置，**不要**拆渲染链路（拆了会让重试报 Surface was abandoned）
           CameraSurfaceMap.markBypassed("onConfigureFailed")
-          runCatching { undo() }
+          quietly { undo() }
           // 失败瞬间立刻重建会话会被框架拒绝（旧会话还在拆除）：延后一点再试
           val posted =
               runCatching {
@@ -316,30 +317,30 @@ internal object Camera2Hooks {
                                     retried.exceptionOrNull(),
                                 )
                                 CameraSurfaceMap.bypassCurrentDevice("retry failed")
-                                runCatching { original.onConfigureFailed(session) }
+                                quietly { original.onConfigureFailed(session) }
                               }
                             },
                             RETRY_FALLBACK_DELAY_MS,
                         )
                   }
                   .isSuccess
-          if (!posted) runCatching { original.onConfigureFailed(session) }
+          if (!posted) quietly { original.onConfigureFailed(session) }
         }
 
         override fun onReady(session: CameraCaptureSession) {
-          runCatching { original.onReady(session) }
+          quietly { original.onReady(session) }
         }
 
         override fun onActive(session: CameraCaptureSession) {
-          runCatching { original.onActive(session) }
+          quietly { original.onActive(session) }
         }
 
         override fun onClosed(session: CameraCaptureSession) {
-          runCatching { original.onClosed(session) }
+          quietly { original.onClosed(session) }
         }
 
         override fun onSurfacePrepared(session: CameraCaptureSession, surface: Surface) {
-          runCatching { original.onSurfacePrepared(session, surface) }
+          quietly { original.onSurfacePrepared(session, surface) }
         }
       }
 
@@ -436,11 +437,10 @@ internal object Camera2Hooks {
       if (!applied) continue
       restores.add {
         if (listSnapshot == null) {
-          runCatching { single!!.set(configuration, surface) }
+          quietly { single!!.set(configuration, surface) }
         } else {
-          runCatching { multi!!.set(configuration, listSnapshot) }
+          quietly { multi!!.set(configuration, listSnapshot) }
         }
-        Unit
       }
     }
     if (restores.isEmpty()) return null
@@ -576,7 +576,7 @@ internal object Camera2Hooks {
     if (recorderGetSurface != null) {
       ctx.hook(recorderGetSurface, "camera2.mediaRecorderSurface") { chain: XposedInterface.Chain ->
         val result = chain.proceed()
-        runCatching { CameraSurfaceMap.markEncoderSurface(result as? Surface) }
+        quietly { CameraSurfaceMap.markEncoderSurface(result as? Surface) }
         result
       }
     }
@@ -585,7 +585,7 @@ internal object Camera2Hooks {
     if (codecCreateInput != null) {
       ctx.hook(codecCreateInput, "camera2.mediaCodecInputSurface") { chain: XposedInterface.Chain ->
         val result = chain.proceed()
-        runCatching { CameraSurfaceMap.markEncoderSurface(result as? Surface) }
+        quietly { CameraSurfaceMap.markEncoderSurface(result as? Surface) }
         result
       }
     }
@@ -643,8 +643,8 @@ internal object Camera2Hooks {
     val method = ctx.method(owner, "build") ?: return
     ctx.hook(method, "camera2.imageReaderBuilder") { chain: XposedInterface.Chain ->
       val result = chain.proceed()
-      runCatching {
-        val reader = result as? ImageReader ?: return@runCatching
+      quietly {
+        val reader = result as? ImageReader ?: return@quietly
         CameraSurfaceMap.trackReader(
             reader.surface,
             reader.imageFormat,

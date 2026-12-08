@@ -1,3 +1,5 @@
+@file:Suppress("DEPRECATION", "OVERRIDE_DEPRECATION") // 开发者选项的 mock provider 只有这套老 API；回调签名也要跟着老接口写
+
 package com.locationinfo.app.service
 
 import android.Manifest
@@ -13,6 +15,7 @@ import android.os.SystemClock
 import androidx.core.content.ContextCompat
 import com.locationinfo.app.core.geo.GeoPoint
 import com.locationinfo.app.core.model.LocationFix
+import com.locationinfo.app.core.util.quietly
 import com.locationinfo.app.data.AppLog
 
 /**
@@ -53,7 +56,7 @@ class MockLocationController(private val context: Context) {
     return try {
       val providers = listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
       for (provider in providers) {
-        runCatching {
+        quietly {
           lm.addTestProvider(
               provider,
               false,
@@ -67,7 +70,7 @@ class MockLocationController(private val context: Context) {
               android.location.provider.ProviderProperties.ACCURACY_FINE,
           )
         }
-        runCatching { lm.setTestProviderEnabled(provider, true) }
+        quietly { lm.setTestProviderEnabled(provider, true) }
       }
       added = true
       AppLog.add("Mock", "已注册模拟位置 Provider")
@@ -112,8 +115,8 @@ class MockLocationController(private val context: Context) {
     val lm = locationManager ?: return
     if (!added) return
     for (provider in listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)) {
-      runCatching { lm.setTestProviderEnabled(provider, false) }
-      runCatching { lm.removeTestProvider(provider) }
+      quietly { lm.setTestProviderEnabled(provider, false) }
+      quietly { lm.removeTestProvider(provider) }
     }
     added = false
     AppLog.add("Mock", "模拟位置 Provider 已移除")
@@ -180,7 +183,7 @@ class MockLocationController(private val context: Context) {
   @SuppressLint("MissingPermission")
   fun stopFollow() {
     val lm = locationManager ?: return
-    followListener?.let { runCatching { lm.removeUpdates(it) } }
+    followListener?.let { quietly { lm.removeUpdates(it) } }
     followListener = null
     lastRealFix = null
   }

@@ -7,6 +7,7 @@ import android.os.Bundle
 import android.os.CancellationSignal
 import android.os.Handler
 import android.os.Looper
+import com.locationinfo.app.core.util.quietly
 import com.locationinfo.app.xposed.HookContext
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executor
@@ -88,7 +89,7 @@ object FrameworkLocationHooks {
                     if (real is Location) {
                       // 克隆真实定位：保留 provider / extras，只覆盖坐标与时间
                       val fix = Loc.fix(ctx.packageName)
-                      runCatching { LocationFactory.applyTo(real, fix) }
+                      quietly { LocationFactory.applyTo(real, fix) }
                       real
                     } else {
                       // 系统没有缓存（或真实实现返回 null）：直接造一条
@@ -170,13 +171,13 @@ object FrameworkLocationHooks {
     val fix = Loc.fix(ctx.packageName)
     val location = LocationFactory.build(fix, provider)
     @Suppress("UNCHECKED_CAST") val typed = consumer as Consumer<Location>
-    val task = Runnable { runCatching { typed.accept(location) } }
+    val task = Runnable { quietly { typed.accept(location) } }
     val handler = Loc.mainHandler()
     if (executor != null) {
       if (handler != null) {
-        handler.post { runCatching { executor.execute(task) } }
+        handler.post { quietly { executor.execute(task) } }
       } else {
-        runCatching { executor.execute(task) }
+        quietly { executor.execute(task) }
       }
     } else {
       if (handler != null) handler.post(task) else task.run()
@@ -272,7 +273,7 @@ object FrameworkLocationHooks {
                       // 应用取最后一次就变成「一会儿对一会儿不对」。这里改为只投递合成值：
                       // 注册进兜底表（1 Hz 投递），并立即补一次 + 合成 onProviderEnabled，
                       // 让依赖该回调的 SDK 认为 provider 可用。
-                      runCatching {
+                      quietly {
                         val provider =
                             (Loc.arg(chain, providerIndex) as? String).orEmpty().ifBlank {
                               LocationManager.GPS_PROVIDER
@@ -287,7 +288,7 @@ object FrameworkLocationHooks {
                                     (Loc.arg(chain, minTimeIndex) as? Number)?.toLong() ?: 0L,
                             )
                         startFallbackTicker(ctx)
-                        runCatching { listener.onProviderEnabled(provider) }
+                        quietly { listener.onProviderEnabled(provider) }
                         deliverToRegistration(ctx, registration)
                       }
                       return@hookerOf null
@@ -324,7 +325,7 @@ object FrameworkLocationHooks {
                   hookerOf { chain ->
                     if (Loc.shouldSkip()) return@hookerOf chain.proceed()
                     ctx.debug("requestSingleUpdate 命中")
-                    runCatching {
+                    quietly {
                       val listener = Loc.arg(chain, listenerIndex) as? LocationListener
                       if (listener != null) {
                         val looper = Loc.arg(chain, looperIndex) as? Looper
@@ -352,7 +353,7 @@ object FrameworkLocationHooks {
   ) {
     val location = LocationFactory.build(Loc.fix(ctx.packageName), provider)
     val handler = looper?.let { Handler(it) } ?: Loc.mainHandler()
-    val task = Runnable { runCatching { listener.onLocationChanged(location) } }
+    val task = Runnable { quietly { listener.onLocationChanged(location) } }
     if (handler != null) handler.post(task) else task.run()
   }
 
@@ -378,14 +379,14 @@ object FrameworkLocationHooks {
                         Loc.arg(chain, listenerIndex) as? LocationListener
                             ?: return@hookerOf chain.proceed()
                     ctx.debug("registerLocationListener 命中")
-                    runCatching {
+                    quietly {
                       val provider =
                           (Loc.arg(chain, 0) as? String).orEmpty().ifBlank {
                             LocationManager.GPS_PROVIDER
                           }
                       val registration = registerFallback(listener, null, null, provider, 0L)
                       startFallbackTicker(ctx)
-                      runCatching { listener.onProviderEnabled(provider) }
+                      quietly { listener.onProviderEnabled(provider) }
                       deliverToRegistration(ctx, registration)
                     }
                     null
@@ -409,7 +410,7 @@ object FrameworkLocationHooks {
             hooker =
                 hookerOf { chain ->
                   if (Loc.shouldSkip()) return@hookerOf chain.proceed()
-                  runCatching {
+                  quietly {
                     val listener = Loc.arg(chain, listenerIndex) as? LocationListener
                     if (listener != null) {
                       // 注意：不能用 removeAll { }（CopyOnWriteArrayList 的迭代器不支持 remove），
@@ -473,7 +474,7 @@ object FrameworkLocationHooks {
               return
             }
             for (registration in snapshot) {
-              runCatching { deliverToRegistration(ctx, registration) }
+              quietly { deliverToRegistration(ctx, registration) }
             }
             handler.postDelayed(this, 1000L)
           }
@@ -484,13 +485,13 @@ object FrameworkLocationHooks {
   private fun deliverToRegistration(ctx: HookContext, registration: ListenerRegistration) {
     val location = LocationFactory.build(Loc.fix(ctx.packageName), registration.provider)
     val listener = registration.listener
-    val task = Runnable { runCatching { listener.onLocationChanged(location) } }
+    val task = Runnable { quietly { listener.onLocationChanged(location) } }
     val executor = registration.executor
     val handler = registration.handler ?: Loc.mainHandler()
     if (executor != null) {
-      if (handler != null) handler.post { runCatching { executor.execute(task) } }
+      if (handler != null) handler.post { quietly { executor.execute(task) } }
       else {
-        runCatching { executor.execute(task) }
+        quietly { executor.execute(task) }
       }
     } else {
       if (handler != null) handler.post(task) else task.run()

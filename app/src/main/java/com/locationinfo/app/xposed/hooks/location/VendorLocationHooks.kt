@@ -3,6 +3,7 @@ package com.locationinfo.app.xposed.hooks.location
 import android.location.Location
 import com.locationinfo.app.core.geo.CoordSys
 import com.locationinfo.app.core.model.LocationFix
+import com.locationinfo.app.core.util.quietly
 import com.locationinfo.app.xposed.HookContext
 import com.locationinfo.app.xposed.util.Reflect
 import java.lang.reflect.Method
@@ -216,7 +217,7 @@ object VendorLocationHooks {
                           .onFailure { ctx.warn("tencent lazy probe failed", it) }
                     }
                     // 当次返回的对象还没被 Hook 到，先尝试反射改字段式 setter
-                    runCatching {
+                    quietly {
                       rewriteOpaque(
                           real,
                           LocationFactory.vendorFix(ctx.packageName, CoordSys.GCJ02),
@@ -443,13 +444,13 @@ object VendorLocationHooks {
   /** 对“不透明的”厂商位置对象做反射 setter 改写（华为 HMS / 腾讯内部实现类等）。 拿不到某个 setter 就跳过 —— 逐个 try，绝不整体失败。 */
   private fun rewriteOpaque(target: Any, fix: LocationFix) {
     if (!fix.latitude.isFinite() || !fix.longitude.isFinite()) return
-    runCatching { Reflect.callByName(target, "setLatitude", fix.latitude) }
-    runCatching { Reflect.callByName(target, "setLongitude", fix.longitude) }
-    runCatching { Reflect.callByName(target, "setAltitude", fix.altitude) }
-    runCatching { Reflect.callByName(target, "setAccuracy", fix.accuracy) }
-    runCatching { Reflect.callByName(target, "setSpeed", fix.speed) }
-    runCatching { Reflect.callByName(target, "setBearing", fix.bearing) }
-    runCatching { Reflect.callByName(target, "setTime", System.currentTimeMillis()) }
+    quietly { Reflect.callByName(target, "setLatitude", fix.latitude) }
+    quietly { Reflect.callByName(target, "setLongitude", fix.longitude) }
+    quietly { Reflect.callByName(target, "setAltitude", fix.altitude) }
+    quietly { Reflect.callByName(target, "setAccuracy", fix.accuracy) }
+    quietly { Reflect.callByName(target, "setSpeed", fix.speed) }
+    quietly { Reflect.callByName(target, "setBearing", fix.bearing) }
+    quietly { Reflect.callByName(target, "setTime", System.currentTimeMillis()) }
   }
 
   // -----------------------------------------------------------------------
@@ -469,7 +470,7 @@ object VendorLocationHooks {
     }
     for (ownerName in owners) {
       val owner = ctx.clazz(ownerName) ?: continue
-      runCatching {
+      quietly {
         for (method in Reflect.allMethods(owner)) {
           collect(iface, method.returnType, found)
           for (parameter in method.parameterTypes) collect(iface, parameter, found)

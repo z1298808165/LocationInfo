@@ -7,6 +7,7 @@ import android.graphics.Matrix
 import android.media.MediaMetadataRetriever
 import com.locationinfo.app.core.model.CameraMedia
 import com.locationinfo.app.core.model.CameraMediaKind
+import com.locationinfo.app.core.util.quietly
 import com.locationinfo.app.xposed.util.XLog
 import java.io.ByteArrayOutputStream
 
@@ -40,8 +41,8 @@ internal object CameraPhotos {
       if (bytes == null) XLog.w(TAG, "JPEG 压缩失败：${media.name}")
       return bytes
     } finally {
-      runCatching { bitmap.recycle() }
-      if (frame !== bitmap) runCatching { frame.recycle() }
+      quietly { bitmap.recycle() }
+      if (frame !== bitmap) quietly { frame.recycle() }
     }
   }
 
@@ -57,7 +58,7 @@ internal object CameraPhotos {
               MediaMetadataRetriever.OPTION_CLOSEST,
           )
         } finally {
-          runCatching { retriever.release() }
+          quietly { retriever.release() }
         }
       } else {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -76,7 +77,7 @@ internal object CameraPhotos {
       XLog.w(TAG, "截取素材画面失败：${media.name}", t)
       null
     } finally {
-      runCatching { descriptor.close() }
+      quietly { descriptor.close() }
     }
   }
 

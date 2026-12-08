@@ -1,3 +1,5 @@
+@file:Suppress("DEPRECATION") // 高德检索 SDK 的 PoiSearch 是官方标废弃的老入口，只有它兼容 AppKey 鉴权
+
 package com.locationinfo.app.data
 
 import com.amap.api.services.core.AMapException

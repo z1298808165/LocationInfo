@@ -14,6 +14,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.core.content.ContextCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import com.locationinfo.app.core.util.quietly
 import com.locationinfo.app.data.AppLog
 import com.locationinfo.app.data.AppStore
 import top.yukonga.miuix.kmp.theme.ColorSchemeMode
@@ -51,7 +52,7 @@ class MainActivity : ComponentActivity() {
     // 上次退出时还在模拟：把前台服务拉起来，路径推进 / tick 发布才能继续；
     // 即使服务起不来，Hook 侧也会用配置里的固定坐标兜底，模拟不会「莫名其妙失效」。
     if (AppStore.config.value.playing) {
-      runCatching { com.locationinfo.app.service.SimulationService.start(this) }
+      quietly { com.locationinfo.app.service.SimulationService.start(this) }
     }
     setContent {
       // 主题控制器：模式 + 动态取色参数（强调色 / 色彩风格 / 色彩标准）都来自「主题与外观」

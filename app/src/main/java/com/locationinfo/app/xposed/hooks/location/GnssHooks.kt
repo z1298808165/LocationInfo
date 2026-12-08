@@ -3,6 +3,7 @@ package com.locationinfo.app.xposed.hooks.location
 import android.location.GnssStatus
 import android.location.LocationManager
 import android.os.Handler
+import com.locationinfo.app.core.util.quietly
 import com.locationinfo.app.xposed.HookContext
 import com.locationinfo.app.xposed.util.Reflect
 import java.util.IdentityHashMap
@@ -220,14 +221,14 @@ object GnssHooks {
    * 按注册时给的 Handler / Executor 投递；两者都没有就回落到主线程。 绝不直接在 ticker 线程里跑 App 的小写代码以外的东西 —— 全部包 runCatching。
    */
   private fun deliver(registration: Registration, block: () -> Unit) {
-    val run = Runnable { runCatching { block() } }
+    val run = Runnable { quietly { block() } }
     val executor = registration.executor
     val handler = registration.handler ?: Loc.mainHandler()
     if (executor != null) {
       if (handler != null) {
-        handler.post { runCatching { executor.execute(run) } }
+        handler.post { quietly { executor.execute(run) } }
       } else {
-        runCatching { executor.execute(run) }
+        quietly { executor.execute(run) }
       }
     } else {
       if (handler != null) handler.post(run) else run.run()

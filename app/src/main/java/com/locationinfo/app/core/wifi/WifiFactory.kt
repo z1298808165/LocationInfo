@@ -1,3 +1,5 @@
+@file:Suppress("DEPRECATION") // 要模拟的正是系统已废弃、但目标应用仍在读的那套 API
+
 package com.locationinfo.app.core.wifi
 
 import android.net.wifi.ScanResult

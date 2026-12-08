@@ -5,6 +5,7 @@ import android.graphics.SurfaceTexture
 import android.view.Surface
 import com.locationinfo.app.core.model.CameraMedia
 import com.locationinfo.app.core.model.SimFeature
+import com.locationinfo.app.core.util.quietly
 import com.locationinfo.app.xposed.ModuleState
 import com.locationinfo.app.xposed.util.XLog
 
@@ -302,7 +303,7 @@ internal object CameraSurfaceMap {
    */
   private fun startFeed(context: Context, entry: Entry, media: CameraMedia, attempt: Int = 0) {
     if (entry.dummySurface == null && !createDummy(entry, PREVIEW_WIDTH, PREVIEW_HEIGHT)) return
-    entry.feed?.let { old -> runCatching { old.stop() } }
+    entry.feed?.let { old -> quietly { old.stop() } }
     entry.feed = null
     val feed = CameraFeed(context, media, entry.original, "c2")
     if (feed.start()) {
@@ -332,11 +333,11 @@ internal object CameraSurfaceMap {
   }
 
   private fun stopEntry(entry: Entry) {
-    runCatching { entry.feed?.stop() }
+    quietly { entry.feed?.stop() }
     entry.feed = null
-    entry.dummyTexture?.let { runCatching { it.release() } }
+    entry.dummyTexture?.let { quietly { it.release() } }
     entry.dummyTexture = null
-    entry.dummySurface?.let { runCatching { it.release() } }
+    entry.dummySurface?.let { quietly { it.release() } }
     entry.dummySurface = null
   }
 
@@ -353,7 +354,7 @@ internal object CameraSurfaceMap {
     val old = entries.firstOrNull { it.original === output }
     if (old != null) {
       if (old.feed != null && old.mediaId == media.id) return old.feed
-      runCatching { old.feed?.stop() }
+      quietly { old.feed?.stop() }
       entries.remove(old)
     }
     val entry = Entry(output, fromCamera1 = true)
@@ -378,8 +379,8 @@ internal object CameraSurfaceMap {
    */
   @Synchronized
   fun camera1HijackTexture(width: Int, height: Int): SurfaceTexture? {
-    camera1SurfaceTexture?.let { runCatching { it.release() } }
-    camera1TextureSurface?.let { runCatching { it.release() } }
+    camera1SurfaceTexture?.let { quietly { it.release() } }
+    camera1TextureSurface?.let { quietly { it.release() } }
     camera1SurfaceTexture = null
     camera1TextureSurface = null
     return runCatching {
@@ -406,12 +407,12 @@ internal object CameraSurfaceMap {
 
   @Synchronized
   fun stopCamera1() {
-    camera1SurfaceTexture?.let { runCatching { it.release() } }
+    camera1SurfaceTexture?.let { quietly { it.release() } }
     camera1SurfaceTexture = null
-    camera1TextureSurface?.let { runCatching { it.release() } }
+    camera1TextureSurface?.let { quietly { it.release() } }
     camera1TextureSurface = null
     for (entry in entries.filter { it.fromCamera1 }) {
-      runCatching { entry.feed?.stop() }
+      quietly { entry.feed?.stop() }
       entries.remove(entry)
     }
   }

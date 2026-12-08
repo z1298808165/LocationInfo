@@ -1,3 +1,5 @@
+@file:Suppress("DEPRECATION") // 扫描与连接信息用的就是目标应用会读的那套（含废弃的 startScan / connectionInfo）
+
 package com.locationinfo.app.data
 
 import android.annotation.SuppressLint
@@ -5,6 +7,7 @@ import android.content.Context
 import android.net.wifi.WifiManager
 import com.locationinfo.app.core.model.WifiAp
 import com.locationinfo.app.core.model.WifiProfile
+import com.locationinfo.app.core.util.quietly
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -28,7 +31,7 @@ object WifiScanner {
           return@withContext null
         }
         // 主动触发一次扫描：部分系统只在有前台请求时才更新缓存结果
-        runCatching { manager.startScan() }
+        quietly { manager.startScan() }
         delay(600)
         val results = runCatching { manager.scanResults }.getOrNull().orEmpty()
         val info = runCatching { manager.connectionInfo }.getOrNull()

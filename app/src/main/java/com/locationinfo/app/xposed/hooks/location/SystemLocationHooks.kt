@@ -2,6 +2,7 @@ package com.locationinfo.app.xposed.hooks.location
 
 import android.location.Location
 import com.locationinfo.app.core.model.LocationFix
+import com.locationinfo.app.core.util.quietly
 import com.locationinfo.app.xposed.HookContext
 import com.locationinfo.app.xposed.ModuleState
 import com.locationinfo.app.xposed.util.Reflect
@@ -55,7 +56,7 @@ object SystemLocationHooks {
       return
     }
     // 系统服务类基本都是隐藏 API，先把豁免装上（LSPosed 一般已处理，这里是双保险）
-    runCatching { ctx.ensureHiddenApi() }
+    quietly { ctx.ensureHiddenApi() }
 
     var owners = 0
     var methods = 0
@@ -136,7 +137,7 @@ object SystemLocationHooks {
     }
 
     // 入参改写：先直接命中 Location，再尝试进 LocationResult 之类的容器
-    runCatching {
+    quietly {
       val args = chain.args
       for (value in args) {
         when {
@@ -162,7 +163,7 @@ object SystemLocationHooks {
     val nested =
         runCatching { Reflect.callByName(value, "getLocations") }.getOrNull() as? List<*> ?: return
     for (element in nested) {
-      if (element is Location) runCatching { LocationFactory.applyTo(element, fix) }
+      if (element is Location) quietly { LocationFactory.applyTo(element, fix) }
     }
   }
 }

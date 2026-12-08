@@ -3,6 +3,7 @@ package com.locationinfo.app.data
 import android.content.Context
 import android.content.SharedPreferences
 import com.locationinfo.app.core.model.ConfigKeys
+import com.locationinfo.app.core.util.quietly
 import io.github.libxposed.service.XposedService
 import io.github.libxposed.service.XposedServiceHelper
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -50,7 +51,7 @@ object RemoteBridge {
                   // 服务是异步绑定的：AppStore.init 里的第一次 publish 这时还没通道，
                   // 不在这里补一次，配置就永远停在 LSPosed 里的旧版本
                   // （表现为「界面上改了、目标应用还是老配置」）。
-                  runCatching { AppStore.publish() }
+                  quietly { AppStore.publish() }
                 }
 
                 override fun onServiceDied(service: XposedService) {
@@ -159,11 +160,12 @@ object RemoteBridge {
     val service = service ?: return false
     if (!file.isFile) return false
     return runCatching {
-          service.openRemoteFile(name)?.use { descriptor ->
-            java.io.FileOutputStream(descriptor.fileDescriptor).use { output ->
+          val descriptor = service.openRemoteFile(name)
+          descriptor.use { pfd ->
+            java.io.FileOutputStream(pfd.fileDescriptor).use { output ->
               file.inputStream().use { input -> input.copyTo(output) }
             }
-          } ?: return false
+          }
           true
         }
         .getOrElse {

@@ -2,6 +2,7 @@ package com.locationinfo.app.data
 
 import com.locationinfo.app.core.model.ConfigKeys
 import com.locationinfo.app.core.model.SimTick
+import com.locationinfo.app.core.util.quietly
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -33,7 +34,7 @@ object AppLog {
   fun add(tag: String, message: String) {
     val line = "${formatter.format(Date())} [$tag] $message"
     // 同时写 logcat，便于用 adb 排查（应用内日志仍保留）
-    runCatching { android.util.Log.i("LocationInfoApp", line) }
+    quietly { android.util.Log.i("LocationInfoApp", line) }
     _lines.value = (_lines.value + Line(nextId.getAndIncrement(), line)).takeLast(MAX_LINES)
   }
 

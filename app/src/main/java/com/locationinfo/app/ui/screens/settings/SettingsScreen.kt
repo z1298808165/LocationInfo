@@ -14,6 +14,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import com.locationinfo.app.R
 import com.locationinfo.app.core.model.RunMode
+import com.locationinfo.app.core.util.quietly
 import com.locationinfo.app.data.AppStore
 import com.locationinfo.app.data.RemoteBridge
 import com.locationinfo.app.ui.components.AppIcon
@@ -233,7 +234,7 @@ private fun levelLabel(level: Int): String =
 
 private object ExternalControlToggle {
   fun apply(enabled: Boolean) {
-    runCatching {
+    quietly {
       val context = com.locationinfo.app.LocationInfoApp.context()
       val component =
           android.content.ComponentName(

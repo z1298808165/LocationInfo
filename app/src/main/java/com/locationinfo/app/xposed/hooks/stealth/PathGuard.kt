@@ -193,9 +193,8 @@ internal object PathGuard {
     return Matches.anyContainsIgnoreCase(normalized, BLOCKED_KEYWORDS)
   }
 
-  private val EMPTY_FILES: Array<File> =
-      java.lang.reflect.Array.newInstance(File::class.java, 0) as Array<File>
+  // 空数组直接给字面量：`Array.newInstance(...) as Array<File>` 是不可检的强转，编译器会告警
+  private val EMPTY_FILES: Array<File> = emptyArray()
 
-  private val EMPTY_NAMES: Array<String> =
-      java.lang.reflect.Array.newInstance(String::class.java, 0) as Array<String>
+  private val EMPTY_NAMES: Array<String> = emptyArray()
 }

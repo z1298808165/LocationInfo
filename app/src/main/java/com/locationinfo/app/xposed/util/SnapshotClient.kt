@@ -2,6 +2,7 @@ package com.locationinfo.app.xposed.util
 
 import android.net.LocalSocket
 import android.net.LocalSocketAddress
+import com.locationinfo.app.core.util.quietly
 
 /**
  * Pulls the manager's current configuration over the abstract unix socket published by
@@ -21,7 +22,7 @@ object SnapshotClient {
     } catch (t: Throwable) {
       null
     } finally {
-      runCatching { socket?.close() }
+      quietly { socket?.close() }
     }
   }
 }

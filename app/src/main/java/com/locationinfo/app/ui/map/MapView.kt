@@ -25,6 +25,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.viewinterop.AndroidView
 import com.locationinfo.app.core.geo.GeoPoint
+import com.locationinfo.app.core.util.quietly
 import com.locationinfo.app.ui.components.LocalPlatformDensity
 import kotlin.math.roundToInt
 import org.json.JSONArray
@@ -280,7 +281,7 @@ fun MapView(
   DisposableEffect(Unit) {
     onDispose {
       webViewRef?.let { view ->
-        runCatching {
+        quietly {
           view.removeJavascriptInterface("LIHost")
           view.loadUrl("about:blank")
           view.destroy()
@@ -303,5 +304,5 @@ private fun pointsJson(points: List<GeoPoint>): String {
 }
 
 private fun WebView.js(script: String) {
-  runCatching { evaluateJavascript(script, null) }
+  quietly { evaluateJavascript(script, null) }
 }

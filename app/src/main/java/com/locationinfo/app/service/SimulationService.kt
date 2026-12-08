@@ -22,6 +22,7 @@ import com.locationinfo.app.core.model.RunMode
 import com.locationinfo.app.core.model.SimTick
 import com.locationinfo.app.core.route.JoystickMover
 import com.locationinfo.app.core.route.RouteEngine
+import com.locationinfo.app.core.util.quietly
 import com.locationinfo.app.data.AppLog
 import com.locationinfo.app.data.AppStore
 import com.locationinfo.app.ui.MainActivity
@@ -356,7 +357,7 @@ class SimulationService : Service() {
   }
 
   private fun refreshNotification(speed: Double = currentSpeed, runtime: RouteRuntime? = null) {
-    runCatching {
+    quietly {
       val manager = getSystemService(NotificationManager::class.java)
       manager?.notify(NOTIFICATION_ID, buildNotification(speed, runtime))
     }
@@ -441,17 +442,17 @@ class SimulationService : Service() {
 
     fun stop(context: Context) {
       val intent = Intent(context, SimulationService::class.java).setAction(ACTION_STOP)
-      runCatching { context.startService(intent) }
+      quietly { context.startService(intent) }
     }
 
     fun pause(context: Context) {
       val intent = Intent(context, SimulationService::class.java).setAction(ACTION_PAUSE)
-      runCatching { context.startService(intent) }
+      quietly { context.startService(intent) }
     }
 
     fun resume(context: Context) {
       val intent = Intent(context, SimulationService::class.java).setAction(ACTION_RESUME)
-      runCatching { context.startService(intent) }
+      quietly { context.startService(intent) }
     }
 
     fun speedText(speed: Double): String = "%.1f".format(speed)

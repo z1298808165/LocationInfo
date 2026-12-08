@@ -1,5 +1,6 @@
 package com.locationinfo.app.data
 
+import com.locationinfo.app.core.util.quietly
 import java.net.HttpURLConnection
 import java.net.URL
 import kotlinx.coroutines.Dispatchers
@@ -174,7 +175,7 @@ object UpdateChecker {
       if (code !in 200..299) throw IllegalStateException("HTTP $code")
       connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
     } finally {
-      runCatching { connection.disconnect() }
+      quietly { connection.disconnect() }
     }
   }
 

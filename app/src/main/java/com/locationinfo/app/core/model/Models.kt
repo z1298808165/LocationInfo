@@ -557,7 +557,7 @@ data class AppConfig(
   /** 该应用（未指定则全局）使用的摄像头素材。 */
   fun activeCameraMedia(pkg: String? = null): CameraMedia? {
     val id = pkg?.let { overrideFor(it)?.cameraMediaId } ?: camera.mediaId
-    return camera.selected(id ?: "")
+    return camera.selected(id)
   }
 
   fun overrideFor(pkg: String): AppOverride? = scope.overrides[pkg]

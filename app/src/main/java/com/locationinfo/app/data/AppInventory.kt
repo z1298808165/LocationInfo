@@ -3,6 +3,7 @@ package com.locationinfo.app.data
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
+import com.locationinfo.app.core.util.quietly
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -77,7 +78,7 @@ object AppInventory {
       withContext(Dispatchers.IO) {
         val scanned = runCatching { scan(context) }.getOrDefault(emptyList())
         if (scanned.isEmpty()) return@withContext loadCached(context)
-        runCatching { write(context, scanned) }
+        quietly { write(context, scanned) }
         scanned
       }
 

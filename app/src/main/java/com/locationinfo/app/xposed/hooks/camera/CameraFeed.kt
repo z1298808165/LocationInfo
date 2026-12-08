@@ -11,6 +11,7 @@ import android.view.Surface
 import com.locationinfo.app.core.camera.CameraRules
 import com.locationinfo.app.core.model.CameraMedia
 import com.locationinfo.app.core.model.CameraMediaKind
+import com.locationinfo.app.core.util.quietly
 import com.locationinfo.app.xposed.ModuleState
 import com.locationinfo.app.xposed.util.XLog
 
@@ -93,19 +94,19 @@ internal class CameraFeed(
     stillTask?.let { task -> stillHandler?.removeCallbacks(task) }
     stillTask = null
     stillHandler = null
-    runCatching { player?.setOnPreparedListener(null) }
-    runCatching { player?.setSurface(null) }
+    quietly { player?.setOnPreparedListener(null) }
+    quietly { player?.setSurface(null) }
     playerHandler?.post {
-      runCatching { player?.stop() }
-      runCatching { player?.release() }
+      quietly { player?.stop() }
+      quietly { player?.release() }
     }
     player = null
-    runCatching { playerThread?.quitSafely() }
+    quietly { playerThread?.quitSafely() }
     playerThread = null
     playerHandler = null
-    runCatching { pfd?.close() }
+    quietly { pfd?.close() }
     pfd = null
-    bitmap?.let { runCatching { it.recycle() } }
+    bitmap?.let { quietly { it.recycle() } }
     bitmap = null
     renderer?.release()
     renderer = null
@@ -137,7 +138,7 @@ internal class CameraFeed(
       // 静音：素材音轨默认不播放，避免和正在录音的目标应用互相干扰
       mediaPlayer.setVolume(0f, 0f)
       mediaPlayer.setOnPreparedListener { mp ->
-        runCatching { mp.start() }
+        quietly { mp.start() }
         positionMs = 0L
         XLog.i(TAG, "[$label] 视频素材开始播放：${media.name}")
       }
@@ -158,7 +159,7 @@ internal class CameraFeed(
               handler.post(
                   object : Runnable {
                     override fun run() {
-                      runCatching {
+                      quietly {
                         if (mediaPlayer.isPlaying) positionMs = mediaPlayer.currentPosition.toLong()
                       }
                       if (started) handler.postDelayed(this, 200L)
@@ -216,7 +217,7 @@ internal class CameraFeed(
                 }
             BitmapFactory.decodeFileDescriptor(descriptor.fileDescriptor, null, decode)
           } finally {
-            runCatching { descriptor.close() }
+            quietly { descriptor.close() }
           }
         }
         .onFailure { XLog.w(TAG, "[$label] 图片素材解码失败", it) }

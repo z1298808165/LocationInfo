@@ -1,3 +1,5 @@
+@file:Suppress("DEPRECATION") // 基站编辑要填的就是 MCC/MNC 这组旧字段（与 CellIdentity 上的读取口一致）
+
 package com.locationinfo.app.ui.screens.cellular
 
 import android.content.Context

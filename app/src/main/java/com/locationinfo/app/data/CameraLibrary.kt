@@ -8,6 +8,7 @@ import android.net.Uri
 import com.locationinfo.app.core.camera.CameraRules
 import com.locationinfo.app.core.model.CameraMedia
 import com.locationinfo.app.core.model.CameraMediaKind
+import com.locationinfo.app.core.util.quietly
 import java.io.File
 
 /**
@@ -161,11 +162,11 @@ object CameraLibrary {
       } catch (t: Throwable) {
         // 元数据读不出来不影响播放（有些容器缺关键帧索引），尺寸留空即可
       } finally {
-        runCatching { retriever.release() }
+        quietly { retriever.release() }
       }
     } else {
       val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-      runCatching { BitmapFactory.decodeFile(file.absolutePath, bounds) }
+      quietly { BitmapFactory.decodeFile(file.absolutePath, bounds) }
       width = bounds.outWidth.coerceAtLeast(0)
       height = bounds.outHeight.coerceAtLeast(0)
     }
@@ -215,7 +216,7 @@ object CameraLibrary {
   /** 同步放到后台线程：素材几十 MB 时，在 UI 线程里搬会把界面卡住。 串行执行（单线程池）保证「先导入的那次先写、删除在后」的顺序不会乱。 */
   fun syncRemoteAsync(context: Context, media: List<CameraMedia>) {
     if (media.isEmpty()) return
-    syncExecutor.execute { runCatching { syncRemote(context, media) } }
+    syncExecutor.execute { quietly { syncRemote(context, media) } }
   }
 
   private val syncExecutor: java.util.concurrent.ExecutorService =
