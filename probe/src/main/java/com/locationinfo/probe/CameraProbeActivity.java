@@ -66,8 +66,10 @@ public class CameraProbeActivity extends Activity
   private boolean useCamera1;
   private boolean wantPhoto;
   private boolean wantRecord;
+
   /** `--es config 1`：用 `OutputConfiguration` 重载建会话（覆盖 mSurface / mSurfaces 反射改写那条路径）。 */
   private boolean wantConfig;
+
   private android.media.MediaRecorder recorder;
   private android.view.Surface recorderSurface;
   private boolean useSurfaceView;
