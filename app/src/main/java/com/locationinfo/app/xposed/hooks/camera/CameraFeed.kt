@@ -285,27 +285,44 @@ internal class CameraFeed(
     return VideoSource(descriptor = descriptor)
   }
 
-  /** 整块读出素材；超过 [MAX_IN_MEMORY_BYTES] 或实际大小超出声明时返回 null（不在目标进程里堆几十 MB）。 */
+  /**
+   * 整块读出素材；超过 [MAX_IN_MEMORY_BYTES] 或实际大小超出声明时返回 null（不在目标进程里堆几十 MB）。
+   *
+   * 同一素材的**多路输出共用一份字节**：一次会话最多接管 3 个输出面，每路一条 [CameraFeed]，各自读一份 12 MB 视频就是 36 MB —— 这里做单槽缓存（按素材 id
+   * 判定），相机全部关闭时由 [CameraSurfaceMap.stopAll] 调 [clearSharedBytes] 释放。
+   */
   private fun readMaterialBytes(context: Context, media: CameraMedia): ByteArray? {
     if (media.sizeBytes <= 0L || media.sizeBytes > MAX_IN_MEMORY_BYTES) return null
+    synchronized(sharedLock) {
+      val cached = sharedBytes
+      if (cached != null && sharedMediaId == media.id) return cached
+    }
     val descriptor = openSource(context, media) ?: return null
-    return runCatching {
-          descriptor.use { pfd ->
-            java.io.FileInputStream(pfd.fileDescriptor).use { input ->
-              val out = java.io.ByteArrayOutputStream(media.sizeBytes.toInt())
-              val chunk = ByteArray(COPY_BUFFER_BYTES)
-              var total = 0L
-              while (total <= MAX_IN_MEMORY_BYTES) {
-                val read = input.read(chunk)
-                if (read <= 0) break
-                total += read
-                out.write(chunk, 0, read)
+    val bytes =
+        runCatching {
+              descriptor.use { pfd ->
+                java.io.FileInputStream(pfd.fileDescriptor).use { input ->
+                  val out = java.io.ByteArrayOutputStream(media.sizeBytes.toInt())
+                  val chunk = ByteArray(COPY_BUFFER_BYTES)
+                  var total = 0L
+                  while (total <= MAX_IN_MEMORY_BYTES) {
+                    val read = input.read(chunk)
+                    if (read <= 0) break
+                    total += read
+                    out.write(chunk, 0, read)
+                  }
+                  if (total > MAX_IN_MEMORY_BYTES) null else out.toByteArray()
+                }
               }
-              if (total > MAX_IN_MEMORY_BYTES) null else out.toByteArray()
             }
-          }
-        }
-        .getOrNull()
+            .getOrNull()
+    if (bytes != null) {
+      synchronized(sharedLock) {
+        sharedMediaId = media.id
+        sharedBytes = bytes
+      }
+    }
+    return bytes
   }
 
   /** 流式复制到目标应用自己的 `cacheDir`（中性文件名），失败返回 null。 */
@@ -351,6 +368,19 @@ internal class CameraFeed(
      * 超了就不进内存：目标进程里堆几十 MB 会把应用拖进 GC/OOM（和录像覆盖那边同理），改走 cacheDir 临时副本。 12 MB 覆盖了绝大多数「用来做虚拟摄像头的短视频」。
      */
     private const val MAX_IN_MEMORY_BYTES = 12L * 1024 * 1024
+
+    /** 单槽共享缓存：同一素材的多路输出共用一份字节（见 [readMaterialBytes]）。 */
+    private val sharedLock = Any()
+    private var sharedMediaId: String? = null
+    private var sharedBytes: ByteArray? = null
+
+    /** 相机全部关闭时释放共享字节（[CameraSurfaceMap.stopAll] 调用）。 */
+    fun clearSharedBytes() {
+      synchronized(sharedLock) {
+        sharedMediaId = null
+        sharedBytes = null
+      }
+    }
 
     /**
      * 打开素材：只走 LSPosed 远程文件（`openRemoteFile`），同进程再兜底本地文件。

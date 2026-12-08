@@ -480,6 +480,8 @@ internal object CameraSurfaceMap {
     entries.clear()
     stopCamera1()
     readers.clear()
+    // 相机全关了：把「共用的一份视频字节」也放掉（最多 12 MB，不该在关相机后继续占着目标应用的堆）
+    CameraFeed.clearSharedBytes()
     XLog.d(TAG, "已释放全部相机 Surface")
   }
 }

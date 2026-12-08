@@ -45,6 +45,8 @@ internal object PackageHider {
     // 「查包名 → NameNotFound，但查 uid → 有值」本身就是矛盾，反过来就暴露了。
     plan.on(pm, "getPackageUid", "pkg.uid") { chain -> onQuery(chain) }
     plan.on(pm, "getPackageGids", "pkg.gids") { chain -> onQuery(chain) }
+    // 「这个包被我禁用了吗」也是常见探测口：不藏的话，应用拿到默认值就能确认包在设备上
+    plan.on(pm, "getApplicationEnabledSetting", "pkg.appEnabled") { chain -> onQuery(chain) }
     plan.on(pm, "getInstalledPackages", "pkg.installedPackages") { chain -> onList(chain) }
     plan.on(pm, "getInstalledApplications", "pkg.installedApplications") { chain -> onList(chain) }
     // 四个 query* 是同一检测面的不同入口（只拦 activities 会被 services / receivers 绕过）
