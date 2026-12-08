@@ -431,6 +431,20 @@ internal object Camera2Hooks {
   }
 
   /**
+   * 一个待改写的输出面。
+   *
+   * 把「用哪个反射字段写回」一起带上（而不是事后靠 `single!!` / `multi!!` 猜）：字段为 null 的分支 只会产出单面槽位、反之只会产出共享列表槽位，恢复闭包因此不需要
+   * `!!` 也不会用错字段。
+   */
+  private class OutputSlot(
+      val configuration: OutputConfiguration,
+      val surface: Surface,
+      val snapshot: List<Surface>?,
+      val single: java.lang.reflect.Field?,
+      val multi: java.lang.reflect.Field?,
+  )
+
+  /**
    * `OutputConfiguration` 的 Surface 是隐藏字段，只能反射改写。
    *
    * 返回**撤销函数**（把每个 config 的 Surface 还原成应用原来的那个），改写失败返回 null。 撤销函数用于会话配置失败时的「回退真实相机」重试。
@@ -455,44 +469,51 @@ internal object Camera2Hooks {
     }
 
     // 摊平所有候选输出面 → 挑最多 N 个接管（预览 + 录像 + 备用）
-    val holders = ArrayList<Triple<OutputConfiguration, Surface, List<Surface>?>>(configs.size)
+    val holders = ArrayList<OutputSlot>(configs.size)
     for (item in configs) {
       val configuration = item as? OutputConfiguration ?: continue
       if (single != null) {
         val surface = runCatching { single.get(configuration) as? Surface }.getOrNull() ?: continue
-        holders.add(Triple(configuration, surface, null))
+        holders.add(OutputSlot(configuration, surface, null, single, null))
       } else if (multi != null) {
         val list = runCatching { multi.get(configuration) as? List<*> }.getOrNull() ?: continue
         val surfaces = list.filterIsInstance<Surface>()
         for (surface in surfaces) {
-          holders.add(Triple(configuration, surface, surfaces))
+          holders.add(OutputSlot(configuration, surface, surfaces, null, multi))
         }
       }
     }
     if (holders.isEmpty()) return null
-    if (CameraSurfaceMap.hasEncoderSurface(holders.map { it.second })) {
+    if (CameraSurfaceMap.hasEncoderSurface(holders.map { it.surface })) {
       XLog.i(TAG, "会话里有录像输出，本次不接管相机（HAL 不接受替换后的录像会话）")
       return null
     }
-    val replaced = CameraSurfaceMap.hijackCandidates(context, holders.map { it.second })
+    val replaced = CameraSurfaceMap.hijackCandidates(context, holders.map { it.surface })
     if (replaced.isEmpty()) return null
 
     val restores = ArrayList<() -> Unit>(replaced.size)
-    for ((configuration, surface, listSnapshot) in holders) {
+    for (holder in holders) {
+      val configuration = holder.configuration
+      val surface = holder.surface
+      val snapshot = holder.snapshot
+      val singleField = holder.single
+      val multiField = holder.multi
       val dummy = replaced[surface] ?: continue
       val applied =
-          if (listSnapshot == null) {
-            runCatching { single!!.set(configuration, dummy) }.isSuccess
-          } else {
-            val rewritten = listSnapshot.map { if (it === surface) dummy else it }
-            runCatching { multi!!.set(configuration, rewritten) }.isSuccess
+          when {
+            singleField != null -> runCatching { singleField.set(configuration, dummy) }.isSuccess
+            multiField != null && snapshot != null -> {
+              val rewritten = snapshot.map { if (it === surface) dummy else it }
+              runCatching { multiField.set(configuration, rewritten) }.isSuccess
+            }
+            else -> false
           }
       if (!applied) continue
       restores.add {
-        if (listSnapshot == null) {
-          quietly { single!!.set(configuration, surface) }
-        } else {
-          quietly { multi!!.set(configuration, listSnapshot) }
+        when {
+          singleField != null -> quietly { singleField.set(configuration, surface) }
+          multiField != null && snapshot != null ->
+              quietly { multiField.set(configuration, snapshot) }
         }
       }
     }
