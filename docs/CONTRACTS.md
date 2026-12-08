@@ -255,20 +255,22 @@ Hook 侧统一通过 `ModuleState.featureEnabled(SimFeature.X, pkg)` 与
 
 - 素材导入后**必须复制**进模块私有目录 `files/camera/`（`CameraLibrary`），不许只记用户选的 `content://`：
   SAF 授权可以被用户撤销，撤销后播放中途就会失败。
-- 注入进程读不到模块私有目录（不同 UID）。素材跨进程走两条通道，**首选 LSPosed 远程文件**
+- 注入进程读不到模块私有目录（不同 UID）。素材跨进程**只走 LSPosed 远程文件**
   （`XposedService.openRemoteFile` 写入 / `XposedInterface.openRemoteFile` 读取；目录只有本模块与 LSPosed
-  能读，与被注入的应用是谁无关），`CameraMediaProvider`
-  （`content://<applicationId>.camera/media/<fileName>`，只读、只接受单个安全文件名）只作**兜底**。
+  能读，与被注入的应用是谁无关）。**禁止**为了传素材新增导出组件（早期用过 `CameraMediaProvider`，已经移除：
+  任何应用都能通过 authority 探到模块）。
   **文件名校验只有一处**：`core/camera/CameraRules.isSafeFileName`（有单测），两端都调它，不许各写一套。
-  为什么不再只用 provider：真机与模拟器都出现过 `No content provider`（系统相机、部分应用解析不到导出
-  组件），表现为预览全黑；而 `publish()` 时顺手把素材写进远程文件就绕过了这个问题，导出组件也不再是
-  探测面。
+  为什么不走导出组件：真机与模拟器都出现过 `No content provider`（系统相机、部分应用解析不到导出组件），
+  表现为预览全黑；远程文件既不依赖目标应用的 provider 解析，也不留探测面。
 - `CameraConfig.mediaId` 只是个 id；真正要读文件的是 `CameraMedia.fileName`。
 
 ### Hook 约定
 
 - 生效判断：`ModuleState.featureEnabled(SimFeature.CAMERA)` + 至少一个可用素材
   （`CameraSurfaceMap.shouldHijack()`）。**摄像头不受「开始模拟」总开关约束**，和 Wi-Fi / 蓝牙一致。
+  注意两档判断别混用：**改相机会话**（预览替换）走 `shouldHijack()`（含实验性开关 `previewReplace`）；
+  **不改会话**的路径（拍照换 JPEG、录像换成品文件）只走 `isEnabled()` —— 用 `shouldHijack()` 会让
+  「预览也替换」关着（默认）时拍照/录像替换一起失效。
 - 装 Hook 的入口是 `hooks/camera/CameraHooks.install(ctx)`，在 `HookInstaller.install` 里以
   `HookSurface.CAMERA` 挂上；每条 Hook 体内**先判生效、不生效立刻 `chain.proceed()`**。
 - **失败必须放行真实相机**（fail-open）：`eglCreateWindowSurface` 失败、会话改写失败、素材打不开时，
@@ -286,14 +288,25 @@ Hook 侧统一通过 `ModuleState.featureEnabled(SimFeature.X, pkg)` 与
 - **必须 hook 全部 `createCaptureSession*` 重载**：包括 `Executor` 版本，以及回调藏在
   `SessionConfiguration.mStateCallback` 里的隐藏单参数版本（MIUI 相机走的就是它）。只 hook
   `(List, StateCallback, Handler)` 会出现「addTarget 换了、会话没换」的致命组合。
-- **每个会话只接管一个预览面**（`CameraSurfaceMap.hijackOne`）：应用可能一次开 8 个输出，
+- **每个会话最多接管 3 个输出面**（`CameraSurfaceMap.hijackCandidates`）：应用可能一次开 8 个输出，
   全量替换等于 8 条渲染链路 + 8 个 MediaPlayer，既慢又更容易被 HAL 拒绝。
+- **相机相关线程名必须中性**（`CameraThread` / `CameraBackground` / `CameraPhoto`）：目标应用能通过
+  `/proc/self/task/*/comm` 与 `Thread.getAllStackTraces()` 看到；不要出现 `CameraGL-*` / `CamPlayer-*`
+  这类自报家门的名字。
+- **预览替换是实验性开关**（`camera.previewReplace`，默认关）：默认不动相机会话 —— 拍照换 JPEG、录像换成品
+  文件都不需要改会话；打开后才替换预览 Surface（部分平台会拒绝，必须逐机型验证）。
+- **带录像输出的会话整体放行**：会话里出现 `MediaRecorder.getSurface()` / `MediaCodec.createInputSurface()`
+  的 Surface 时不要接管 —— 真机 MTK 平台实测，这类会话换任何一路都会被 HAL 拒绝，应用会报「相机打开失败」。
+- **录像靠「换成品文件」而不是换画面**（`RecordedMediaHooks`）：记录 `setOutputFile` / `MediaMuxer` 的路径，
+  在 `stop()/release()` 之后用素材覆盖。只支持文件路径形态；`FileDescriptor` / MediaStore URI 不支持。
 - **`OutputConfiguration` 的 Surface 字段要探测 `mSurface` 与 `mSurfaces` 两种**：Android 15 只有后者，
   只找前者会静默跳过改写。
 - **`ImageReader` 的 Surface 一律保留真实**：拍照要靠真实采集流程，只在
   `acquireNextImage` / `acquireLatestImage` 之后覆盖 JPEG 的 plane buffer。
-- **接管失败必须能回退**：包装会话回调，`onConfigureFailed` 时撤销改写 + `bypassCurrentDevice` +
-  用原始参数重调原方法；本次相机设备之后一律放行真实相机。
+- **接管失败必须能回退**：包装会话回调，`onConfigureFailed` 时先 `markBypassed`（只置标记、**不拆**假
+  Surface，拆了重试会报 `Surface was abandoned`）→ 撤销改写 → 延后 `RETRY_FALLBACK_DELAY_MS` 用原始
+  参数重调原方法；重试也失败再 `bypassCurrentDevice` 清理并把失败交回应用。本次相机设备之后一律放行
+  真实相机。
 - 假预览面固定 `1280×720`（`CameraSurfaceMap.PREVIEW_WIDTH/HEIGHT`）：应用 Surface 的尺寸读不到，
   改写失败时整体放弃，不做「半套替换」。
 

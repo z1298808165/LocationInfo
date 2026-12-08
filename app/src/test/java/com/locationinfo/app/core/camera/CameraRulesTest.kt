@@ -6,7 +6,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** `CameraRules` 的单测重点只有一个：**provider 是导出组件，文件名绝不能拼出 `files/camera` 以外的路径**。 顺带覆盖旋转归一化与类型推断。 */
+/** `CameraRules` 的单测重点只有一个：**文件名要被拼进模块私有目录，绝不能拼出 `files/camera` 以外的路径**。 顺带覆盖旋转归一化与类型推断。 */
 class CameraRulesTest {
 
   @Test

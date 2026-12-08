@@ -26,6 +26,9 @@ internal object CameraSurfaceMap {
   const val PREVIEW_WIDTH = 1280
   const val PREVIEW_HEIGHT = 720
 
+  /** 每个会话最多接管几个输出面：取景 + 快速预览 + 一路备用，再多就是 8 条链路拖垮相机。 */
+  private const val MAX_HIJACKED_SURFACES = 3
+
   /** 预览链路启动重试次数与间隔（Surface 缓冲区尺寸设置晚于会话创建时用得上）。 */
   private const val MAX_START_ATTEMPTS = 6
   private const val START_RETRY_DELAY_MS = 250L
@@ -74,17 +77,66 @@ internal object CameraSurfaceMap {
    */
   @Volatile private var bypassed = false
 
-  /** 能力开关 + 至少一个可用素材 + 本次会话没被放弃时才接管（否则一律放行真实相机）。 */
-  @Synchronized fun shouldHijack(): Boolean = !bypassed && isEnabled() && activeMedia() != null
+  /** 本次相机是否已放弃接管（`onConfigureFailed` 之后）。 */
+  @Synchronized fun isBypassed(): Boolean = bypassed
 
-  /** 会话配置失败时调用：清掉已建立的假 Surface，并让本次相机设备不再接管。 */
+  /** 能力开关 + 至少一个可用素材 + 本次会话没被放弃时才接管（否则一律放行真实相机）。 */
+  @Synchronized
+  fun shouldHijack(): Boolean =
+      !bypassed && isEnabled() && previewReplaceEnabled() && activeMedia() != null
+
+  /** 预览替换是实验性开关（默认关）：关了只替换拍照/录像的成品，不动相机会话。 */
+  private fun previewReplaceEnabled(): Boolean =
+      runCatching { ModuleState.config.camera.previewReplace }.getOrDefault(false)
+
+  /**
+   * 会话配置失败时调用：让本次相机设备不再接管，**但不拆已建立的假 Surface**。
+   *
+   * 为什么不一起拆：拆渲染链路会 `eglDestroySurface` 掉建在应用 Surface 上的窗口表面，紧接着用原始 Surface 重试创建会话时，框架会报
+   * `IllegalArgumentException: Surface was abandoned`。 所以先只置标记并重试，重试也失败再调 [bypassCurrentDevice] 清理。
+   */
+  @Synchronized
+  fun markBypassed(reason: String) {
+    XLog.w(TAG, "会话配置失败，本次不再接管相机（$reason），回退真实相机")
+    bypassed = true
+  }
+
+  /** 会话配置失败且回退也失败时调用：清掉已建立的假 Surface，并让本次相机设备不再接管。 */
   @Synchronized
   fun bypassCurrentDevice(reason: String) {
-    XLog.w(TAG, "会话配置失败，本次不再接管相机（），回退真实相机")
-    bypassed = true
+    markBypassed(reason)
     for (entry in entries.toList()) stopEntry(entry)
     entries.clear()
   }
+
+  // ------------------------------------------------------------------
+  // 录像（MediaRecorder / MediaCodec 输入面）登记
+  // ------------------------------------------------------------------
+
+  /**
+   * 已被应用当作「录像输入面」的 Surface（`MediaRecorder.getSurface()` / `MediaCodec.createInputSurface()`）。
+   *
+   * 为什么要单独记：MTK 平台（真机 Redmi/MIUI 实测）**只要会话里带编码器输出**，任何一路被换成我们自己的 SurfaceTexture 都会被 HAL
+   * 拒绝（`onConfigureFailed` → 应用报「相机打开失败」）。 换预览面、换两路都试过，均失败。所以这类会话整体放行真实相机，只记日志。
+   */
+  private val encoderSurfaces = ArrayList<Surface>(2)
+
+  @Synchronized
+  fun markEncoderSurface(surface: Surface?) {
+    if (surface == null) return
+    if (encoderSurfaces.none { it === surface }) encoderSurfaces.add(surface)
+  }
+
+  @Synchronized
+  fun isEncoderSurface(surface: Surface?): Boolean {
+    if (surface == null) return false
+    return encoderSurfaces.any { it === surface }
+  }
+
+  /** 会话里是否带录像输出（带则整体不接管，见上方说明）。 */
+  @Synchronized
+  fun hasEncoderSurface(candidates: List<Surface>): Boolean =
+      candidates.any { isEncoderSurface(it) }
 
   // ------------------------------------------------------------------
   // ImageReader 登记（拍照 / YUV 流）
@@ -139,21 +191,48 @@ internal object CameraSurfaceMap {
   }
 
   /**
-   * 从一组候选输出面里挑**一个**接管（其余保持真实）。
+   * 接管多个输出面（原 Surface → 假 Surface），但**最多 [max] 个**。
    *
-   * 为什么要限量：真机 MIUI 相机一次会话有 **8 个输出**（预览 / 快速预览 / JPEG×2 / YUV 调优流 …）。 全量替换等于给每个输出面都起一条渲染链路（8 个 GL
-   * 线程 + 视频时 8 个 MediaPlayer）， 既把相机拖慢，也大幅提高 HAL 拒绝会话的概率。预览替换只需要接管**取景那一个输出**。
+   * 为什么要限量而不是全换：应用一次会话可能开 8 个输出，全换等于 8 条渲染链路 + 8 个 MediaPlayer。 为什么要换不止一个：只换取景面时，其余真实输出仍会让 HAL
+   * 按它们自己去配置流组合，部分平台 （MTK 实测）因此拒绝会话；把同一条流上的几个输出一起换掉，组合才稳定。
+   *
+   * 带编码器输出（`MediaRecorder` / `MediaCodec`）的会话**不会走到这里**：调用方先用 [hasEncoderSurface] 整条放行（见
+   * `Camera2Hooks.rewriteSurfaceList`）。
    */
   @Synchronized
-  fun hijackOne(context: Context, candidates: List<Surface>): Surface? {
-    if (!shouldHijack()) return null
+  fun hijackCandidates(
+      context: Context,
+      candidates: List<Surface>,
+      max: Int = MAX_HIJACKED_SURFACES,
+  ): Map<Surface, Surface> {
+    if (!shouldHijack()) return emptyMap()
+    val result = LinkedHashMap<Surface, Surface>()
     for (surface in candidates) {
+      if (result.size >= max) break
       if (!surface.isValid) continue
-      if (isReaderSurface(surface) || isDummy(surface)) continue
+      if (isReaderSurface(surface) || isDummy(surface)) {
+        XLog.d(TAG, "跳过候选面：${surface}")
+        continue
+      }
       val dummy = dummyFor(context, surface, PREVIEW_WIDTH, PREVIEW_HEIGHT) ?: continue
-      return dummy
+      XLog.d(TAG, "接管候选面：$surface -> $dummy")
+      result[surface] = dummy
     }
-    return null
+    return result
+  }
+
+  /** 当前所有假 Surface（用于把请求里残留的假目标换回去）。 */
+  @Synchronized fun dummySurfaces(): List<Surface> = entries.mapNotNull { it.dummySurface }
+
+  /**
+   * 当前预览播放到第几毫秒（视频素材）。
+   *
+   * 拍照要用它：**按下快门那一刻画面上的那一帧**才是应用该拿到的照片。 之前在 Camera2 的拍照路径里写死 0，等于永远截视频第一帧。
+   */
+  @Synchronized
+  fun currentPositionMs(): Long {
+    val entry = entries.firstOrNull { it.feed != null } ?: return 0L
+    return runCatching { entry.feed?.positionMs() ?: 0L }.getOrDefault(0L)
   }
 
   /**

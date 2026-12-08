@@ -61,8 +61,22 @@ ROM 实现差异极大，真正代理要重写几十个方法，且任何一处�
 | `ImageReader.acquireNextImage` / `acquireLatestImage` | 结果若是 JPEG，就用素材画面覆盖它的 plane buffer |
 | `CameraDeviceImpl.close` | 释放本次相机的渲染链路 |
 
-**每个会话只接管一个预览面**：真机 MIUI 相机一次会话有 8 个输出（预览 / 快速预览 / JPEG×2 / YUV 调优流…），
+**每个会话最多接管 3 个输出面**：真机 MIUI 相机一次会话有 8 个输出（预览 / 快速预览 / JPEG×2 / YUV 调优流…），
 全量替换会给每个输出面都起一条渲染链路（8 个 GL 线程、视频时 8 个 MediaPlayer），既慢又更容易被 HAL 拒绝。
+
+**带录像输出的会话整体放行**：`MediaRecorder.getSurface()` / `MediaCodec.createInputSurface()` 返回的 Surface
+会被记下来，会话里只要出现它们就**不接管**（真机 MTK 平台实测：这类会话无论换预览面、还是连录像面一起换，
+HAL 都会 `onConfigureFailed`，应用直接报“相机打开失败”）。
+
+**预览替换是实验性开关**（`CameraConfig.previewReplace`，默认**关**）：默认不动相机会话，因此任何机型都不会
+因为会话被改而报错；拍照替换（JPEG 平面覆盖）与录像替换（换成品文件）不需要动会话，始终生效。
+打开后才会替换应用交给相机的预览 Surface —— 真机 MTK 上部分会话形状会被 HAL 拒绝（见 §6）。
+
+**录像改用「换成品文件」**（`RecordedMediaHooks`）：不改会话（预览与录制都是真实画面），
+而是在 `MediaRecorder.stop()` / `MediaMuxer.stop()/release()` 之后，把成品文件覆盖成素材视频。
+真机实测：录制 1.51 MB → 覆盖后 28 KB，与素材 **sha256 完全一致**。
+限制：只处理「文件路径」形态（`setOutputFile(String/File)`、`MediaMuxer(String, …)`），
+`FileDescriptor` / MediaStore URI 形态无法定位文件，保持原样；录制过程中屏幕上仍是真实画面。
 
 ## 4. 数据流
 
@@ -73,7 +87,7 @@ ROM 实现差异极大，真正代理要重写几十个方法，且任何一处�
 │ CameraLibrary (元数据探测)   │               │  CameraSurfaceMap.shouldHijack()      │
 │ publish() → 写 LSPosed 远程文件│               └───────────┬──────────────────────────┘
 └──────────┬────────────────┘                              │
-           │  远程文件 cam_<file>（首选） / provider（兜底）  │  CameraFeed.openSource()
+           │  远程文件 cam_<file>（唯一通道）                 │  CameraFeed.openSource()
            └──────────────────────────────────────────────▶│
                                                             ▼
                                                     CameraFeed（MediaPlayer / 位图）
@@ -88,10 +102,11 @@ ROM 实现差异极大，真正代理要重写几十个方法，且任何一处�
 要点：
 
 - **素材必须复制到模块私有目录**：SAF 的读权限可以被用户在系统设置里撤销，撤销后播放中途就会失败。
-- **跨进程用的是 LSPosed 远程文件**（`openRemoteFile`，目录
+- **跨进程只用 LSPosed 远程文件**（`openRemoteFile`，目录
   `/data/adb/lspd/modules/<user>/<module>/files/`，只有模块和 LSPosed 能读，SELinux 保护）。 管理端在每次
-  `publish()` 时按需把素材写过去。**不要**指望导出的 `ContentProvider`：真机（MIUI 相机之外的场景）与
-  模拟器都出现过 `No content provider`，系统相机、部分应用直接解析不到 → 预览全黑。 provider 代码保留只作兜底。
+  `publish()` 时按需把素材写过去。**不要**再引入导出的 `ContentProvider`：它是对外可见的组件，任何应用都能
+  通过 `resolveContentProvider("<applicationId>.camera")` 探到模块；早期版本用过，已移除（真机上它还会
+  出现 `No content provider`，系统相机根本解析不到）。
 - **输出窗口表面的几何必须跟着应用 Surface 走**：`SurfaceView` 的尺寸变化发生在相机起来之后，
   旧的 EGL 窗口表面会被 `BLASTBufferQueue` 拒绝（`rejecting buffer:active_size=1280x720,
   requested_size=1280x720 buffer{size=1080x1800}`），而 `eglSwapBuffers` 仍然返回成功 ——
@@ -114,7 +129,8 @@ ROM 实现差异极大，真正代理要重写几十个方法，且任何一处�
 - 假 `SurfaceTexture` 必须有消费者，否则 HAL 会在 `dequeueBuffer` 阻塞；
 - Camera2 拍照替换用「保留真实 JPEG 输出、最后覆盖 plane buffer 字节」而不是自己造 `Image`；
 - Camera1 `takePicture` 直接回调应用、不执行原方法；
-- 素材跨进程必须走 `ContentProvider` 的 PFD。
+- 素材跨进程要由注入进程读原始字节（上游走导出 `ContentProvider` 的 PFD；本项目改走 LSPosed 远程
+  文件，见 §4）。
 
 本仓库的实现是**重写**的：上游依赖 ExoPlayer / Coil / Material3 / NDK(Dobby)，与本项目
 [`CONTRACTS.md`](CONTRACTS.md) 的「不新增依赖 / UI 只用 MIUIX」冲突，因此播放链路换成框架自带的
@@ -145,6 +161,9 @@ ROM 实现差异极大，真正代理要重写几十个方法，且任何一处�
    （实测 EGL 尺寸 `1856×1392` 与 `1024×768`）、并在会话里用了我们没改写的管线；素材能读到、目标也重定向了，
    但画面没进屏。这类「应用自建非标准管线」只能逐个应用验证（上游文档也把它们列为「需单独设备验证」）。
    普通应用 / 我们自己的 probe（TextureView 与 SurfaceView 两种预览）都正常。
+9. **录像只支持「文件路径」形态**：`MediaRecorder.setOutputFile(String/File)` 与 `MediaMuxer(String, …)`
+   能在 `stop()` 后覆盖成品；`FileDescriptor`、`OutputStream`、直接写 MediaStore URI 的应用（部分相机
+   直接落库）定位不到具体文件，录像保持真实内容。录制过程中屏幕上也是真实画面。
 
 ## 8. 验证记录与工具
 
@@ -155,7 +174,12 @@ adb shell am start -n com.locationinfo.probe/.CameraProbeActivity               
 adb shell am start -n com.locationinfo.probe/.CameraProbeActivity --es view surface # Camera2 只预览（SurfaceView）
 adb shell am start -n com.locationinfo.probe/.CameraProbeActivity --es api 1 --es photo 1  # Camera1 + 拍照 3 次
 adb shell am start -n com.locationinfo.probe/.CameraProbeActivity --es photo 1     # Camera2 额外抓 JPEG（AVD 上会崩，见 §6.7）
+adb shell am start -n com.locationinfo.probe/.CameraProbeActivity --es record 1    # Camera2 会话带一路录像输出，5 秒后停并落盘
 ```
+
+`--es record 1` 的用途是验证「带编码器输出的会话整体放行」：预期的日志是
+`会话里有录像输出，本次不接管相机`，随后 `recorder stopped bytes=…`；再对照 `files/clips/clip1.mp4`
+的 sha256 是否等于素材，就能确认录像成品被换掉了。
 
 它会把拍到的 JPEG 存到 `files/shots/shotN.jpg`（`adb shell run-as com.locationinfo.probe cat … >` 取出），
 并在日志里打 `bytes / head / mean=平均色` —— 素材换成纯色图时，`mean=255,0,254` 就说明替换成功。
@@ -190,6 +214,21 @@ adb shell am start -n com.locationinfo.probe/.CameraProbeActivity --es photo 1  
 真机上踩过并修掉的问题（都记在 §4 / §6 里）：会话走 Executor/隐藏单参数重载导致「只换 addTarget 不换会话」→
 相机报打开失败；`OutputConfiguration` 在 Android 15 只有 `mSurfaces`；8 输出会话全量替换拖垮相机；
 素材目录被 root 建成不可写 → 导入报「格式不支持」。
+
+## 8.5 隐身面：这个功能会不会暴露模块
+
+相机功能是**在目标进程里**跑的一堆 Hook + 线程，必须满足本仓库的隐身要求：
+
+| 面 | 处理 |
+| --- | --- |
+| 导出组件 | **没有**。素材只经 LSPosed 远程文件传递，不导出 `ContentProvider`（早期版本导出的那个已删除） |
+| 线程名 | 中性命名为 `CameraThread` / `CameraBackground` / `CameraPhoto`：目标应用能通过 `/proc/self/task/*/comm` 与 `Thread.getAllStackTraces()` 直接看到线程名，带 `CameraGL-xxx`、`CamPlayer-xxx` 这类前缀等于自报家门 |
+| 栈帧 | 复用既有 `StackCleaner`（`Throwable` / `Thread.getStackTrace` 里的模块帧已被清洗） |
+| 日志 | 仍然只写 logcat（tag `LocationInfo`），不落目标应用可读的文件 |
+| 残留信号 | **未覆盖**：`/proc/self/task` 目录本身、`/proc/self/cmdline`、native 侧扫描（见 `CONTRACTS.md` 的已知限制） |
+
+**还是能看出一点东西**：`/proc/self/task` 里会出现两个非应用自建的线程（名字已中性化）。这属于"能看出有额外线程"
+的范畴，和既有"能看出被 hook"是同一类问题，靠 LSPosed 隐藏 + Shamiko 兜底。
 
 ## 9. 素材导入失败怎么查
 

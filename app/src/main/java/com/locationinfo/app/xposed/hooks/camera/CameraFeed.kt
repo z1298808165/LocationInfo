@@ -4,14 +4,13 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.MediaPlayer
-import android.net.Uri
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.ParcelFileDescriptor
 import android.view.Surface
+import com.locationinfo.app.core.camera.CameraRules
 import com.locationinfo.app.core.model.CameraMedia
 import com.locationinfo.app.core.model.CameraMediaKind
-import com.locationinfo.app.data.CameraMediaProvider
 import com.locationinfo.app.xposed.ModuleState
 import com.locationinfo.app.xposed.util.XLog
 
@@ -118,7 +117,8 @@ internal class CameraFeed(
     if (!input.isValid) return false
     val mediaPlayer = MediaPlayer()
     player = mediaPlayer
-    val thread = HandlerThread("CamPlayer-$label")
+    // 同 CameraGlRenderer：线程名保持中性，别让目标应用从 /proc/self/task 看出来
+    val thread = HandlerThread("CameraBackground")
     runCatching { thread.start() }
         .onFailure {
           return false
@@ -231,32 +231,28 @@ internal class CameraFeed(
     private const val MAX_STILL_PX = 1920
 
     /**
-     * 打开素材。三条通道按优先级尝试：
-     * 1. **LSPosed 远程文件**（`openRemoteFile`）：官方推荐的跨进程通道，目录只有模块和 LSPosed 能读， 与被注入的应用是谁无关 ——
-     *    系统相机、加固应用也能读到；
-     * 2. **模块的 ContentProvider**：兼容旧版本（远程文件没同步过去时）；
-     * 3. 同进程直读本地文件（调试用）。
+     * 打开素材：只走 LSPosed 远程文件（`openRemoteFile`），同进程再兜底本地文件。
+     *
+     * 为什么不再用导出的 `ContentProvider`：它是**对外可见的组件**，任何应用都能通过
+     * `resolveContentProvider("com.locationinfo.app.camera")` 探到模块的存在，与本模块
+     * 「不留可探测痕迹」的目标冲突（仓库之前也移除过同类导出接口）。远程文件目录只有模块与 LSPosed 能读， 既不暴露组件、也不依赖目标应用的 provider
+     * 解析（真机上系统相机/部分应用压根解析不到）。
      */
     fun openSource(context: Context, media: CameraMedia): ParcelFileDescriptor? {
-      val remoteName = com.locationinfo.app.core.camera.CameraRules.remoteFileName(media.fileName)
-      val remoteFailure = runCatching {
+      val remoteName = CameraRules.remoteFileName(media.fileName)
+      val remote = runCatching {
         com.locationinfo.app.xposed.ModuleRef.get()?.openRemoteFile(remoteName)
       }
-      remoteFailure.getOrNull()?.let {
-        return it
-      }
-      val uri: Uri = CameraMediaProvider.uriFor(media.fileName)
-      val provider = runCatching { context.contentResolver.openFileDescriptor(uri, "r") }
-      provider.getOrNull()?.let {
+      remote.getOrNull()?.let {
         return it
       }
       XLog.w(
           TAG,
-          "openSource 失败（${media.fileName}）：remote=${remoteFailure.exceptionOrNull()?.javaClass?.simpleName} " +
-              "provider=${provider.exceptionOrNull()?.javaClass?.simpleName}",
+          "openSource：远程文件不可用（${media.fileName}）：" +
+              "${remote.exceptionOrNull()?.javaClass?.simpleName ?: "null"}",
       )
       return runCatching {
-            val direct = java.io.File(context.filesDir, "camera/${media.fileName}")
+            val direct = java.io.File(context.filesDir, CameraRules.DIR_NAME + "/${media.fileName}")
             if (direct.isFile)
                 ParcelFileDescriptor.open(direct, ParcelFileDescriptor.MODE_READ_ONLY)
             else null

@@ -17,6 +17,8 @@ object CameraHooks {
   fun install(ctx: HookContext) {
     installSafely(ctx, "camera1") { Camera1Hooks.install(ctx) }
     installSafely(ctx, "camera2") { Camera2Hooks.install(ctx) }
+    // 录像：不改会话，改「成品文件」（见 RecordedMediaHooks 的说明）
+    installSafely(ctx, "recorded-media") { RecordedMediaHooks.install(ctx) }
   }
 
   /** 相机 Hook 装不上不应该影响其它能力，也不应该影响目标应用。 */

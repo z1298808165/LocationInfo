@@ -2,6 +2,7 @@ package com.locationinfo.app.xposed.hooks.camera
 
 import android.graphics.ImageFormat
 import android.hardware.camera2.CameraCaptureSession
+import android.hardware.camera2.CaptureRequest
 import android.hardware.camera2.params.OutputConfiguration
 import android.hardware.camera2.params.SessionConfiguration
 import android.media.Image
@@ -31,6 +32,9 @@ import java.lang.reflect.Field
 internal object Camera2Hooks {
 
   private const val TAG = "Cam2"
+
+  /** 会话配置失败后，回退真实相机的延后时间（旧会话还在拆除时立刻重建会被拒）。 */
+  private const val RETRY_FALLBACK_DELAY_MS = 150L
 
   /**
    * `OutputConfiguration` 里装 Surface 的字段。
@@ -72,6 +76,8 @@ internal object Camera2Hooks {
   fun install(ctx: HookContext) {
     hookCreateSessionVariants(ctx)
     hookAddTarget(ctx)
+    hookRequestTargets(ctx)
+    hookEncoderSurfaces(ctx)
     hookCloseDevice(ctx)
     hookImageReaderNewInstance(ctx)
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) hookImageReaderBuilder(ctx)
@@ -112,7 +118,9 @@ internal object Camera2Hooks {
       val origin = originInvoker(method)
       if (origin != null) origins[method] = origin
       val id = "camera2.session.${method.name}"
-      if (ctx.hook(method, id) { chain -> interceptCreateSession(chain, origins[method]) }) {
+      if (
+          ctx.hook(method, id) { chain -> interceptCreateSession(chain, method, origins[method]) }
+      ) {
         installed++
       }
     }
@@ -121,6 +129,7 @@ internal object Camera2Hooks {
 
   private fun interceptCreateSession(
       chain: XposedInterface.Chain,
+      method: java.lang.reflect.Method,
       origin: XposedInterface.Invoker<*, java.lang.reflect.Method>?,
   ): Any? {
     val args = chain.getArgs()
@@ -139,7 +148,7 @@ internal object Camera2Hooks {
     if (callbackIndex < 0) {
       val configuration =
           args.getOrNull(configurationIndex) as? SessionConfiguration ?: return chain.proceed()
-      return interceptSessionConfigurationWithoutCallback(chain, configuration, origin)
+      return interceptSessionConfigurationWithoutCallback(chain, configuration, method, origin)
     }
     val callback = args[callbackIndex] as CameraCaptureSession.StateCallback
 
@@ -198,7 +207,7 @@ internal object Camera2Hooks {
         wrapSessionCallback(
             original = callback,
             undo = undo,
-            retry = { origin.invoke(chain.thisObject, originalArgs) },
+            retry = { retryOrigin(origin, method, chain.thisObject, originalArgs) },
         )
     return proceedWithArgs(chain, callbackIndex, wrapped)
   }
@@ -218,6 +227,7 @@ internal object Camera2Hooks {
   private fun interceptSessionConfigurationWithoutCallback(
       chain: XposedInterface.Chain,
       configuration: SessionConfiguration,
+      method: java.lang.reflect.Method,
       origin: XposedInterface.Invoker<*, java.lang.reflect.Method>?,
   ): Any? {
     val callbackField = sessionCallbackField ?: return chain.proceed()
@@ -242,7 +252,7 @@ internal object Camera2Hooks {
               revert()
               restoreCallback()
             },
-            retry = { origin.invoke(chain.thisObject, originalArgs) },
+            retry = { retryOrigin(origin, method, chain.thisObject, originalArgs) },
         )
     if (runCatching { callbackField.set(configuration, wrapped) }.isFailure) {
       revert()
@@ -251,6 +261,30 @@ internal object Camera2Hooks {
     }
     XLog.d(TAG, "会话输出已改写（内嵌回调）：${configs.size} 个输出")
     return chain.proceed()
+  }
+
+  /**
+   * 用「原始实现」重放一次会话创建。
+   *
+   * 必须校验参数个数：`createCaptureSession` 有多个重载，隐藏的单参数版本拿到的 `Invoker` 可能对应另一个重载（真机见过 `Wrong number of
+   * arguments; expected 3, got 1`）， 直接调用会抛异常、把本该能用的会话变成失败。
+   */
+  private fun retryOrigin(
+      origin: XposedInterface.Invoker<*, java.lang.reflect.Method>?,
+      method: java.lang.reflect.Method,
+      receiver: Any?,
+      args: Array<Any>,
+  ) {
+    if (origin == null) error("no origin invoker")
+    if (args.size != method.parameterCount) {
+      error("origin 参数个数不匹配：method=${method.name}/${method.parameterCount} args=${args.size}")
+    }
+    try {
+      origin.invoke(receiver, *args)
+    } catch (e: java.lang.reflect.InvocationTargetException) {
+      // 把「原方法内部抛的异常」透出来，否则日志里只有 InvocationTargetException，看不到真因
+      throw (e.targetException ?: e)
+    }
   }
 
   private fun wrapSessionCallback(
@@ -264,13 +298,32 @@ internal object Camera2Hooks {
         }
 
         override fun onConfigureFailed(session: CameraCaptureSession) {
-          CameraSurfaceMap.bypassCurrentDevice("onConfigureFailed")
+          // 先只置「不再接管」标记 + 还原配置，**不要**拆渲染链路（拆了会让重试报 Surface was abandoned）
+          CameraSurfaceMap.markBypassed("onConfigureFailed")
           runCatching { undo() }
-          val retried = runCatching { retry() }
-          if (retried.isFailure) {
-            XLog.w(TAG, "回退真实相机失败，把失败交回应用", retried.exceptionOrNull())
-            runCatching { original.onConfigureFailed(session) }
-          }
+          // 失败瞬间立刻重建会话会被框架拒绝（旧会话还在拆除）：延后一点再试
+          val posted =
+              runCatching {
+                    android.os
+                        .Handler(android.os.Looper.getMainLooper())
+                        .postDelayed(
+                            {
+                              val retried = runCatching { retry() }
+                              if (retried.isFailure) {
+                                XLog.w(
+                                    TAG,
+                                    "回退真实相机失败，把失败交回应用",
+                                    retried.exceptionOrNull(),
+                                )
+                                CameraSurfaceMap.bypassCurrentDevice("retry failed")
+                                runCatching { original.onConfigureFailed(session) }
+                              }
+                            },
+                            RETRY_FALLBACK_DELAY_MS,
+                        )
+                  }
+                  .isSuccess
+          if (!posted) runCatching { original.onConfigureFailed(session) }
         }
 
         override fun onReady(session: CameraCaptureSession) {
@@ -307,25 +360,20 @@ internal object Camera2Hooks {
   }
 
   /**
-   * 只把**一个**输出面换成假 Surface（取景那一个），其余保持应用原本的输出。
+   * 把最多 [CameraSurfaceMap.MAX_HIJACKED_SURFACES] 个输出面换成假 Surface，其余保持应用原本的输出。
    *
-   * 见 `CameraSurfaceMap.hijackOne` 的说明：MIUI 相机会话有 8 个输出，全量替换会把相机拖垮。
+   * 见 `CameraSurfaceMap.hijackCandidates` 的说明：MIUI 相机会话有 8 个输出，全量替换会把相机拖垮。
    */
   private fun rewriteSurfaceList(outputs: List<*>): List<Surface>? {
     val context = CameraEnv.context() ?: return null
     val surfaces = outputs.map { it as? Surface ?: return null }
-    val dummy = CameraSurfaceMap.hijackOne(context, surfaces) ?: return null
-    val result = ArrayList<Surface>(surfaces.size)
-    var replaced = false
-    for (surface in surfaces) {
-      if (!replaced && CameraSurfaceMap.existingDummyFor(surface) === dummy) {
-        result.add(dummy)
-        replaced = true
-      } else {
-        result.add(surface)
-      }
+    if (CameraSurfaceMap.hasEncoderSurface(surfaces)) {
+      XLog.i(TAG, "会话里有录像输出，本次不接管相机（HAL 不接受替换后的录像会话）")
+      return null
     }
-    return if (replaced) result else null
+    val replaced = CameraSurfaceMap.hijackCandidates(context, surfaces)
+    if (replaced.isEmpty()) return null
+    return surfaces.map { replaced[it] ?: it }
   }
 
   /**
@@ -352,7 +400,7 @@ internal object Camera2Hooks {
       return null
     }
 
-    // 先把所有候选输出面摊平，挑**一个**接管（见 CameraSurfaceMap.hijackOne）
+    // 摊平所有候选输出面 → 挑最多 N 个接管（预览 + 录像 + 备用）
     val holders = ArrayList<Triple<OutputConfiguration, Surface, List<Surface>?>>(configs.size)
     for (item in configs) {
       val configuration = item as? OutputConfiguration ?: continue
@@ -361,40 +409,43 @@ internal object Camera2Hooks {
         holders.add(Triple(configuration, surface, null))
       } else if (multi != null) {
         val list = runCatching { multi.get(configuration) as? List<*> }.getOrNull() ?: continue
-        for (element in list) {
-          val surface = element as? Surface ?: continue
-          holders.add(Triple(configuration, surface, list.filterIsInstance<Surface>()))
+        val surfaces = list.filterIsInstance<Surface>()
+        for (surface in surfaces) {
+          holders.add(Triple(configuration, surface, surfaces))
         }
       }
     }
     if (holders.isEmpty()) return null
-    val dummy = CameraSurfaceMap.hijackOne(context, holders.map { it.second }) ?: return null
-
-    // 找到「哪个 config 的哪一项」对应我们的假 Surface，只改那一个
-    val target =
-        holders.firstOrNull { CameraSurfaceMap.existingDummyFor(it.second) === dummy }
-            ?: return null
-    val (configuration, surface, listSnapshot) = target
-    val applied =
-        if (listSnapshot == null) {
-          runCatching { single!!.set(configuration, dummy) }.isSuccess
-        } else {
-          val rewritten = listSnapshot.map { if (it === surface) dummy else it }
-          runCatching { multi!!.set(configuration, rewritten) }.isSuccess
-        }
-    if (!applied) {
-      XLog.w(TAG, "写回 OutputConfiguration 失败，跳过会话改写")
+    if (CameraSurfaceMap.hasEncoderSurface(holders.map { it.second })) {
+      XLog.i(TAG, "会话里有录像输出，本次不接管相机（HAL 不接受替换后的录像会话）")
       return null
     }
-    XLog.d(TAG, "会话输出已改写：接管 1 个预览面（共 ${holders.size} 个输出）")
-    return {
-      if (listSnapshot == null) {
-        runCatching { single!!.set(configuration, surface) }
-      } else {
-        runCatching { multi!!.set(configuration, listSnapshot) }
+    val replaced = CameraSurfaceMap.hijackCandidates(context, holders.map { it.second })
+    if (replaced.isEmpty()) return null
+
+    val restores = ArrayList<() -> Unit>(replaced.size)
+    for ((configuration, surface, listSnapshot) in holders) {
+      val dummy = replaced[surface] ?: continue
+      val applied =
+          if (listSnapshot == null) {
+            runCatching { single!!.set(configuration, dummy) }.isSuccess
+          } else {
+            val rewritten = listSnapshot.map { if (it === surface) dummy else it }
+            runCatching { multi!!.set(configuration, rewritten) }.isSuccess
+          }
+      if (!applied) continue
+      restores.add {
+        if (listSnapshot == null) {
+          runCatching { single!!.set(configuration, surface) }
+        } else {
+          runCatching { multi!!.set(configuration, listSnapshot) }
+        }
+        Unit
       }
-      Unit
     }
+    if (restores.isEmpty()) return null
+    XLog.d(TAG, "会话输出已改写：接管 ${restores.size} 个输出面（共 ${holders.size} 个）")
+    return { restores.forEach { it() } }
   }
 
   // -------------------------------------------------------------------------
@@ -430,6 +481,116 @@ internal object Camera2Hooks {
     }
   }
 
+  /** `CaptureRequest.Builder(CaptureRequest)`：`CaptureRequest` 不可变，还原目标只能复制一份再改。 */
+  private val requestBuilderCtor: java.lang.reflect.Constructor<*>? by lazy {
+    runCatching {
+          CaptureRequest.Builder::class
+              .java
+              .getDeclaredConstructor(CaptureRequest::class.java)
+              .apply { isAccessible = true }
+        }
+        .getOrNull()
+  }
+
+  /**
+   * 会话回退成真实相机后，把请求里残留的**假 Surface** 换回应用原本的目标。
+   *
+   * 场景：`addTarget` 在会话创建之前就把目标换成了我们的假 Surface；如果会话配置失败、我们回退成真实 会话，应用的 `CaptureRequest` 里仍然指向那个假
+   * Surface，`setRepeatingRequest` 会抛 `IllegalArgumentException`（目标不在会话里）—— 应用照样用不了相机。
+   *
+   * 只在「本次相机已放弃接管」时还原：接管成功时请求里的假目标本来就是会话里的合法目标，改回去反而会让 HAL 拒绝。
+   *
+   * `CaptureRequest` 不可变，只能用隐藏的 `CaptureRequest.Builder(CaptureRequest)` 复制一份再改目标。
+   */
+  private fun hookRequestTargets(ctx: HookContext) {
+    val owner = ctx.clazz("android.hardware.camera2.impl.CameraCaptureSessionImpl")
+    if (owner == null) {
+      XLog.w(TAG, "找不到 CameraCaptureSessionImpl，请求目标无法还原")
+      return
+    }
+    XLog.d(
+        TAG,
+        "CameraCaptureSessionImpl 方法：" + owner.declaredMethods.joinToString { it.name },
+    )
+    for (name in listOf("setRepeatingRequest", "capture")) {
+      for (method in ctx.anyMethod(owner, name)) {
+        if (method.parameterTypes.firstOrNull() != CaptureRequest::class.java) continue
+        ctx.hook(method, "camera2.request.$name") { chain: XposedInterface.Chain ->
+          if (!CameraSurfaceMap.isBypassed()) return@hook chain.proceed()
+          val request = chain.getArg(0) as? CaptureRequest
+          val rewritten = rewriteRequestTargets(request)
+          if (rewritten == null || rewritten === request) {
+            chain.proceed()
+          } else {
+            XLog.i(TAG, "请求目标已还原为应用原本的 Surface（会话已回退真实相机）")
+            proceedWithArgs(chain, 0, rewritten)
+          }
+        }
+      }
+    }
+  }
+
+  /**
+   * 把请求里的假 Surface 换回原 Surface。
+   *
+   * **不读请求的 target 列表**（`CaptureRequest.getTargets()` 是隐藏 API，本机隐藏 API 豁免失败， 反射调用会被拒）：改为遍历我们自己发出去的假
+   * Surface，逐个 `removeTarget` + `addTarget(原 Surface)`。 不在请求里的 target 调 `removeTarget`
+   * 会抛，`runCatching` 忽略即可。
+   */
+  private fun rewriteRequestTargets(request: CaptureRequest?): CaptureRequest? {
+    if (request == null) return null
+    val dummies = CameraSurfaceMap.dummySurfaces()
+    if (dummies.isEmpty()) return request
+    val ctor =
+        requestBuilderCtor
+            ?: run {
+              XLog.w(TAG, "拿不到 CaptureRequest.Builder(CaptureRequest) 构造器，无法还原请求目标")
+              return null
+            }
+    return runCatching {
+          @Suppress("UNCHECKED_CAST")
+          val builder = ctor.newInstance(request) as CaptureRequest.Builder
+          var changed = false
+          for (dummy in dummies) {
+            val original = CameraSurfaceMap.originalOf(dummy) ?: continue
+            val removed = runCatching { builder.removeTarget(dummy) }.isSuccess
+            val added = runCatching { builder.addTarget(original) }.isSuccess
+            if (added) changed = true
+            if (!removed) XLog.d(TAG, "请求里没有该假目标，忽略：$dummy")
+          }
+          if (changed) builder.build() else request
+        }
+        .onFailure { XLog.w(TAG, "还原请求目标失败", it) }
+        .getOrNull()
+  }
+
+  /**
+   * 记录「录像输入面」：`MediaRecorder.getSurface()` 与 `MediaCodec.createInputSurface()`。
+   *
+   * 用途只有一个：会话里出现这类输出时整体放行真实相机 —— MTK 平台实测，带编码器输出的会话只要有一路被 换成我们的 SurfaceTexture，HAL
+   * 就拒绝配置，应用直接报「相机打开失败」。
+   */
+  private fun hookEncoderSurfaces(ctx: HookContext) {
+    val recorderClass = ctx.clazz("android.media.MediaRecorder")
+    val recorderGetSurface = recorderClass?.let { ctx.method(it, "getSurface") }
+    if (recorderGetSurface != null) {
+      ctx.hook(recorderGetSurface, "camera2.mediaRecorderSurface") { chain: XposedInterface.Chain ->
+        val result = chain.proceed()
+        runCatching { CameraSurfaceMap.markEncoderSurface(result as? Surface) }
+        result
+      }
+    }
+    val codecClass = ctx.clazz("android.media.MediaCodec")
+    val codecCreateInput = codecClass?.let { ctx.method(it, "createInputSurface") }
+    if (codecCreateInput != null) {
+      ctx.hook(codecCreateInput, "camera2.mediaCodecInputSurface") { chain: XposedInterface.Chain ->
+        val result = chain.proceed()
+        runCatching { CameraSurfaceMap.markEncoderSurface(result as? Surface) }
+        result
+      }
+    }
+  }
+
   /**
    * 相机关闭时释放我们的渲染链路。
    *
@@ -447,37 +608,34 @@ internal object Camera2Hooks {
   // -------------------------------------------------------------------------
   // ImageReader 登记 + 拍照替换
   // -------------------------------------------------------------------------
+  /**
+   * 登记 `ImageReader`（拍照 JPEG / YUV 流的输出面）。
+   *
+   * **必须 hook 全部 `newInstance` 重载**：真机 Android 16 上应用调的是 4 参数版本，之前只 hook 了 5 参数版本（以为 4 参数会转发过去）→
+   * JPEG reader 没有被登记 → 被当成「预览面」一起换成假 Surface → 会话里没有 JPEG 流 → `onConfigureFailed`，应用报「拍照失败/相机打不开」。
+   */
   private fun hookImageReaderNewInstance(ctx: HookContext) {
     val owner = ctx.clazz("android.media.ImageReader") ?: return
-    val types =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-          arrayOf<Class<*>>(
-              Int::class.javaPrimitiveType!!,
-              Int::class.javaPrimitiveType!!,
-              Int::class.javaPrimitiveType!!,
-              Int::class.javaPrimitiveType!!,
-              Long::class.javaPrimitiveType!!,
-          )
-        } else {
-          arrayOf<Class<*>>(
-              Int::class.javaPrimitiveType!!,
-              Int::class.javaPrimitiveType!!,
-              Int::class.javaPrimitiveType!!,
-              Int::class.javaPrimitiveType!!,
-          )
-        }
-    val method = ctx.method(owner, "newInstance", *types) ?: return
-    ctx.hook(method, "camera2.imageReaderNewInstance") { chain: XposedInterface.Chain ->
-      val result = chain.proceed()
-      runCatching {
-        val reader = result as? ImageReader ?: return@runCatching
-        val width = chain.getArg(0) as? Int ?: 0
-        val height = chain.getArg(1) as? Int ?: 0
-        val format = chain.getArg(2) as? Int ?: 0
-        CameraSurfaceMap.trackReader(reader.surface, format, width, height)
+    var installed = 0
+    for (method in ctx.anyMethod(owner, "newInstance")) {
+      if (
+          ctx.hook(method, "camera2.imageReaderNewInstance") { chain: XposedInterface.Chain ->
+            val result = chain.proceed()
+            runCatching {
+                  val reader = result as? ImageReader ?: return@runCatching
+                  val width = chain.getArg(0) as? Int ?: reader.width
+                  val height = chain.getArg(1) as? Int ?: reader.height
+                  val format = chain.getArg(2) as? Int ?: reader.imageFormat
+                  CameraSurfaceMap.trackReader(reader.surface, format, width, height)
+                }
+                .onFailure { XLog.w(TAG, "登记 ImageReader 失败", it) }
+            result
+          }
+      ) {
+        installed++
       }
-      result
     }
+    XLog.d(TAG, "ImageReader.newInstance 已接管 $installed 个重载")
   }
 
   private fun hookImageReaderBuilder(ctx: HookContext) {
@@ -520,7 +678,9 @@ internal object Camera2Hooks {
    */
   private fun maybeReplaceJpeg(reader: ImageReader?, image: Image?) {
     if (reader == null || image == null) return
-    if (!CameraSurfaceMap.shouldHijack()) return
+    // 注意：这里**不能**用 shouldHijack() —— 会话回退真实相机后（bypassed），
+    // JPEG 仍然要换成素材，否则「预览真、拍照也真」就完全没效果了。换 JPEG 字节不影响会话。
+    if (!CameraSurfaceMap.isEnabled()) return
     val fakePhoto = runCatching { ModuleState.config.camera.fakePhoto }.getOrDefault(true)
     if (!fakePhoto) return
     if (image.format != ImageFormat.JPEG) return
@@ -540,7 +700,8 @@ internal object Camera2Hooks {
             media = media,
             width = image.width,
             height = image.height,
-            positionMs = 0L,
+            // 取「按快门那一刻」的播放位置：写死 0 会永远截到视频第一帧
+            positionMs = CameraSurfaceMap.currentPositionMs(),
             maxBytes = buffer.capacity(),
         )
     if (bytes == null) {

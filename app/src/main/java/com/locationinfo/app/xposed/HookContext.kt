@@ -53,17 +53,28 @@ class HookContext(
       id: String,
       priority: Int = XposedInterface.PRIORITY_DEFAULT,
       hooker: XposedInterface.Hooker,
+  ): Boolean = hook(method as java.lang.reflect.Executable, id, priority, hooker)
+
+  /** 同上，但接受任意 `Executable`（构造函数 / 方法都行，构造器 hook 用得到）。 */
+  fun hook(
+      executable: java.lang.reflect.Executable,
+      id: String,
+      priority: Int = XposedInterface.PRIORITY_DEFAULT,
+      hooker: XposedInterface.Hooker,
   ): Boolean {
     recorder?.let { plan ->
-      plan.hook(method, id, priority, hooker)
+      plan.hook(executable, id, priority, hooker)
       return true
     }
     return try {
-      module.hook(method).setId(id).setPriority(priority).intercept(hooker)
-      XLog.d(tag, "hooked ${method.declaringClass.simpleName}#${method.name} ($id)")
+      module.hook(executable).setId(id).setPriority(priority).intercept(hooker)
+      XLog.d(
+          tag,
+          "hooked ${executable.declaringClass.simpleName}#${executable.name} ($id)",
+      )
       true
     } catch (t: Throwable) {
-      XLog.w(tag, "hook failed: ${method.declaringClass.name}#${method.name} ($id)", t)
+      XLog.w(tag, "hook failed: ${executable.declaringClass.name}#${executable.name} ($id)", t)
       false
     }
   }

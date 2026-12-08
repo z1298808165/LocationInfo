@@ -153,7 +153,7 @@ object RemoteBridge {
    * LSPosed 的远程文件目录只有「本模块 + LSPosed」能读（SELinux 保护），注入进程用 `XposedInterface.openRemoteFile(name)`
    * 打开，任何目标应用都读到，与被注入的应用是谁无关。
    *
-   * 返回 false 表示当前没有服务连接或写入失败（调用方会继续用 provider 兜底）。
+   * 返回 false 表示当前没有服务连接或写入失败（素材跨进程只有这一条通道，调用方据此提示用户）。
    */
   fun pushRemoteFile(name: String, file: java.io.File): Boolean {
     val service = service ?: return false

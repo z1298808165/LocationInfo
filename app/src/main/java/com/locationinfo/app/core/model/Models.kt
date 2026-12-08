@@ -255,7 +255,7 @@ enum class CameraMediaKind(val label: String) {
  * 一段可以注入给目标应用相机画面的素材。
  *
  * [fileName] 是导入后落在模块私有目录 `files/camera/` 下的真实文件名，**不是**用户原始路径： 导入时就把文件复制进来了，避免后续用户在 SAF
- * 里撤销授权导致素材失效。 注入进程通过 [CameraMediaProvider] 拿到这个文件的 `ParcelFileDescriptor`（目标应用读不到模块私有目录）。
+ * 里撤销授权导致素材失效。 注入进程通过 LSPosed 远程文件拿到这个文件（目标应用读不到模块私有目录）。
  */
 @Serializable
 data class CameraMedia(
@@ -300,6 +300,13 @@ data class CameraConfig(
     val fakePhoto: Boolean = true,
     /** 素材自带音轨是否静音（默认静音：目标应用可能自己在录音，混在一起会很奇怪）。 */
     val muteAudio: Boolean = true,
+    /**
+     * 是否连**取景预览**一起替换（实验性，默认关）。
+     *
+     * 关掉时：相机会话完全不动（任何机型都不会报错），只替换「拍照 JPEG」与「录像成品文件」。 打开时：把应用交给相机的预览 Surface 换成我们的假 Surface 并渲染素材 ——
+     * 部分平台（真机 MTK 实测）会拒绝这种会话，需要逐机型/逐应用验证。
+     */
+    val previewReplace: Boolean = false,
 ) {
   fun selected(id: String = mediaId): CameraMedia? =
       media.firstOrNull { it.id == id } ?: media.firstOrNull()

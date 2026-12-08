@@ -3,11 +3,10 @@ package com.locationinfo.app.core.camera
 import com.locationinfo.app.core.model.CameraMediaKind
 
 /**
- * 摄像头素材的纯字符串规则：**注入进程与 ContentProvider 都走这里**。
+ * 摄像头素材的纯字符串规则：**管理端与注入进程都走这里**。
  *
- * 为什么单独抽出来：`CameraMediaProvider` 是导出组件，取文件名的路径必须做「只允许一个安全文件名」的校验， 否则
- * `content://…/media/../../shared_prefs/x` 这类请求就能读到模块私有目录里的任意文件。 这段逻辑在 app 进程和注入进程都会被用到，放 `core/`
- * 里才能补 JVM 单测。
+ * 为什么单独抽出来：素材文件名会被拼进模块私有目录，必须做「只允许一个安全文件名」的校验，否则 `../shared_prefs/x` 这类名字就能读到模块私有目录里的任意文件。这段逻辑在 app
+ * 进程和注入进程都会被用到， 放 `core/` 里才能补 JVM 单测。
  */
 object CameraRules {
 

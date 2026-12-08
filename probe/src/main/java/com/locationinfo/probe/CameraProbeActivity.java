@@ -65,6 +65,9 @@ public class CameraProbeActivity extends Activity
 
   private boolean useCamera1;
   private boolean wantPhoto;
+  private boolean wantRecord;
+  private android.media.MediaRecorder recorder;
+  private android.view.Surface recorderSurface;
   private boolean useSurfaceView;
   private android.view.SurfaceView surfaceView;
   private int captures = 0;
@@ -74,6 +77,7 @@ public class CameraProbeActivity extends Activity
     super.onCreate(savedInstanceState);
     useCamera1 = "1".equals(getIntent().getStringExtra("api"));
     wantPhoto = "1".equals(getIntent().getStringExtra("photo"));
+    wantRecord = "1".equals(getIntent().getStringExtra("record"));
     useSurfaceView = "surface".equals(getIntent().getStringExtra("view"));
     Log.i(
         TAG,
@@ -338,6 +342,12 @@ public class CameraProbeActivity extends Activity
         jpegReader.setOnImageAvailableListener(this::onJpegAvailable, handler);
         outputs.add(jpegReader.getSurface());
       }
+      if (wantRecord) {
+        recorderSurface = prepareRecorder();
+        if (recorderSurface != null) {
+          outputs.add(recorderSurface);
+        }
+      }
 
       manager.openCamera(
           id,
@@ -381,6 +391,7 @@ public class CameraProbeActivity extends Activity
       byte[] all = new byte[buffer.remaining()];
       buffer.get(all);
       captures++;
+      String saved = saveShot(all, captures);
       Log.i(
           TAG,
           "camera2 jpeg #"
@@ -392,7 +403,10 @@ public class CameraProbeActivity extends Activity
               + " bytes="
               + all.length
               + " head="
-              + head(all));
+              + head(all)
+              + " mean="
+              + meanRgb(all)
+              + (saved.isEmpty() ? "" : " saved=" + saved));
       setStatus("Camera2 JPEG " + all.length + " 字节 · head " + head(all));
     } catch (Throwable t) {
       Log.e(TAG, "acquire jpeg failed", t);
@@ -407,6 +421,9 @@ public class CameraProbeActivity extends Activity
     try {
       requestBuilder = device.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW);
       requestBuilder.addTarget(preview);
+      if (recorderSurface != null) {
+        requestBuilder.addTarget(recorderSurface);
+      }
       device.createCaptureSession(
           outputs,
           new CameraCaptureSession.StateCallback() {
@@ -423,6 +440,9 @@ public class CameraProbeActivity extends Activity
               setStatus("Camera2 预览中" + (wantPhoto ? " · 每 3 秒抓一张" : ""));
               if (wantPhoto) {
                 scheduleCapture2();
+              }
+              if (wantRecord) {
+                startRecording();
               }
             }
 
@@ -471,6 +491,65 @@ public class CameraProbeActivity extends Activity
   }
 
   // ------------------------------------------------------------------ common
+
+  /** 录像：MediaRecorder 的输出 Surface 也放进会话（和预览同一条请求），5 秒后停止并落盘。 */
+  private android.view.Surface prepareRecorder() {
+    try {
+      java.io.File dir = new java.io.File(getFilesDir(), "clips");
+      if (!dir.exists() && !dir.mkdirs()) {
+        return null;
+      }
+      java.io.File out = new java.io.File(dir, "clip1.mp4");
+      if (out.exists() && !out.delete()) {
+        return null;
+      }
+      android.media.MediaRecorder r = new android.media.MediaRecorder();
+      r.setVideoSource(android.media.MediaRecorder.VideoSource.SURFACE);
+      r.setOutputFormat(android.media.MediaRecorder.OutputFormat.MPEG_4);
+      r.setVideoEncoder(android.media.MediaRecorder.VideoEncoder.H264);
+      r.setVideoSize(1280, 720);
+      r.setVideoFrameRate(30);
+      r.setOutputFile(out.getAbsolutePath());
+      r.prepare();
+      recorder = r;
+      Log.i(TAG, "recorder prepared -> " + out.getAbsolutePath());
+      return r.getSurface();
+    } catch (Throwable t) {
+      Log.e(TAG, "prepareRecorder failed", t);
+      setStatus("录像准备失败：" + t);
+      return null;
+    }
+  }
+
+  private void startRecording() {
+    if (recorder == null) {
+      return;
+    }
+    try {
+      recorder.start();
+      Log.i(TAG, "recorder started");
+      setStatus("录像中（5 秒）…");
+      handler.postDelayed(this::stopRecording, 5000L);
+    } catch (Throwable t) {
+      Log.e(TAG, "recorder.start failed", t);
+      setStatus("录像启动失败：" + t);
+    }
+  }
+
+  private void stopRecording() {
+    try {
+      recorder.stop();
+      recorder.reset();
+      recorder.release();
+      recorder = null;
+      java.io.File out = new java.io.File(new java.io.File(getFilesDir(), "clips"), "clip1.mp4");
+      Log.i(TAG, "recorder stopped bytes=" + out.length());
+      setStatus("录像完成：" + out.length() + " 字节");
+    } catch (Throwable t) {
+      Log.e(TAG, "recorder.stop failed", t);
+      setStatus("录像停止失败：" + t);
+    }
+  }
 
   private void closeCamera() {
     try {

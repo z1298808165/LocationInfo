@@ -14,7 +14,7 @@ import java.lang.reflect.Method
  * module.hook。
  */
 data class PendingHook(
-    val method: Method,
+    val method: java.lang.reflect.Executable,
     val id: String,
     val handler: XposedInterface.Hooker,
     val priority: Int = XposedInterface.PRIORITY_DEFAULT,
@@ -92,8 +92,15 @@ class HookPlan(val surface: HookSurface, private val ctx: HookContext) {
       id: String,
       priority: Int = XposedInterface.PRIORITY_DEFAULT,
       hooker: XposedInterface.Hooker,
+  ): Boolean = hook(method as java.lang.reflect.Executable, id, priority, hooker)
+
+  fun hook(
+      executable: java.lang.reflect.Executable,
+      id: String,
+      priority: Int = XposedInterface.PRIORITY_DEFAULT,
+      hooker: XposedInterface.Hooker,
   ): Boolean {
-    pending += PendingHook(method, id, hooker, priority)
+    pending += PendingHook(executable, id, hooker, priority)
     return true
   }
 

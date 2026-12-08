@@ -45,7 +45,7 @@ internal object Camera1Hooks {
   /** 拍照回调要离开相机调用的调用栈：应用可能在同一线程里等回调，同步回调容易死锁。 */
   private val photoExecutor =
       Executors.newSingleThreadExecutor { runnable ->
-        Thread(runnable, "CamPhoto").apply { isDaemon = true }
+        Thread(runnable, "CameraPhoto").apply { isDaemon = true }
       }
 
   fun install(ctx: HookContext) {
@@ -228,7 +228,9 @@ internal object Camera1Hooks {
       val fakePhoto =
           runCatching { com.locationinfo.app.xposed.ModuleState.config.camera.fakePhoto }
               .getOrDefault(true)
-      if (!CameraSurfaceMap.shouldHijack() || media == null || camera == null || !fakePhoto) {
+      // 拍照替换不需要动相机会话（只回调我们压的 JPEG），所以**不能**用 shouldHijack()：
+      // 它包含实验性的「预览也替换」开关，关着（默认）时会把拍照替换一起挡掉。
+      if (!CameraSurfaceMap.isEnabled() || media == null || camera == null || !fakePhoto) {
         chain.proceed()
       } else {
         val shutter = chain.getArg(0) as? Camera.ShutterCallback

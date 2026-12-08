@@ -165,6 +165,21 @@ fun CameraScreen(onBack: () -> Unit) {
             },
         )
         SwitchPreference(
+            title = "预览也替换（实验性）",
+            startAction = {
+              AppIcon(
+                  R.drawable.ic_camera,
+                  contentDescription = null,
+                  tint = MiuixTheme.colorScheme.onBackground,
+              )
+            },
+            checked = camera.previewReplace,
+            enabled = camera.enabled,
+            onCheckedChange = { checked ->
+              AppStore.update { it.copy(camera = it.camera.copy(previewReplace = checked)) }
+            },
+        )
+        SwitchPreference(
             title = "拍照也使用素材画面",
             startAction = {
               AppIcon(

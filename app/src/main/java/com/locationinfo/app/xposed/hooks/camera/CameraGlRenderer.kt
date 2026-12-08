@@ -84,7 +84,9 @@ internal class CameraGlRenderer(private val outputSurface: Surface, private val 
     if (ready) return true
     if (released) return false
     if (!outputSurface.isValid) return false
-    val t = HandlerThread("CameraGL-$tag")
+    // 线程名要中性：目标应用能通过 /proc/self/task/*/comm 与 Thread 枚举看到它，
+    // 带 "CameraGL-xxx" 这种前缀等于自报家门（本模块的隐身面靠的就是不留非应用痕迹）
+    val t = HandlerThread("CameraThread")
     runCatching { t.start() }
         .onFailure {
           return false

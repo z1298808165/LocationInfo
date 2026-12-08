@@ -16,7 +16,7 @@ import java.io.File
  * 素材导入后复制进模块私有目录 `files/camera/`，而不是记住用户选的 `content://` 地址： SAF 的授权可以被用户在系统设置里撤销，一旦撤销， 注入进程里的
  * `MediaPlayer` 会在播放中途失败，表现为「画面突然黑掉」。 复制一份几百 KB ~ 几十 MB 的素材换来稳定，值。
  *
- * 注入进程拿不到这里创建的文件（不同 UID），必须通过 [CameraMediaProvider] 的 PFD 读取， 见 `hooks/camera/CameraFeed.kt`。
+ * 注入进程拿不到这里创建的文件（不同 UID），靠 LSPosed 远程文件读取（`CameraLibrary.syncRemote` → `CameraFeed.openSource`）。
  */
 object CameraLibrary {
 

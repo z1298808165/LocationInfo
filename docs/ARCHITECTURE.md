@@ -16,8 +16,7 @@ app/src/main/java/com/locationinfo/app
 │   ├── AppStore          UI 唯一状态源（StateFlow）+ 持久化 + 发布
 │   ├── RemoteBridge      LSPosed 服务（远程偏好 / 作用域同步）
 │   ├── MapGeocoder       搜索路由（高德 REST → 高德 SDK → OSM/Photon）
-│   ├── CameraLibrary     摄像头素材导入 / 元数据 / 缩略图（只在管理端进程）
-│   ├── CameraMediaProvider  把素材以只读 PFD 交给注入进程（跨 UID）
+│   ├── CameraLibrary     摄像头素材导入 / 元数据 / 缩略图（只在管理端进程；publish 时写进 LSPosed 远程文件）
 │   ├── AppInventory      已安装应用清单（缓存）
 │   ├── AppSignature      包名 / SHA1（高德 Key 绑定）
 ├── service/     前台服务：1 Hz 推进路径、发布 tick、Mock Provider
@@ -64,7 +63,7 @@ UI 修改
    │    视频 → MediaPlayer（框架自带）→ GL 外部纹理 → eglSwapBuffers 到应用 Surface
    │    图片 → Bitmap → GL 纹理 → 同上
    └─ 拍照：Camera1 直接回调应用 PictureCallback；Camera2 覆盖真实 JPEG 的 plane buffer 字节
-        素材字节来自 CameraMediaProvider（只读 PFD，跨 UID 唯一通道）
+        素材字节来自 LSPosed 远程文件（只有模块与 LSPosed 能读）
 ```
 
 细节、接管点清单、已知缺口见 [`CAMERA-SIM.md`](CAMERA-SIM.md)。
