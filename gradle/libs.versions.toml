@@ -31,6 +31,11 @@ amap = "9.7.1"
 junit = "4.13.2"
 
 [libraries]
+# Compose Multiplatform 的三件套：`compose.runtime` 这类插件访问器已被标记废弃（「Specify dependency directly」），
+# 版本仍只在版本目录里写（CMP 的构件版本与插件版本一致）。
+compose-runtime = { module = "org.jetbrains.compose.runtime:runtime", version.ref = "composeMultiplatform" }
+compose-foundation = { module = "org.jetbrains.compose.foundation:foundation", version.ref = "composeMultiplatform" }
+compose-ui = { module = "org.jetbrains.compose.ui:ui", version.ref = "composeMultiplatform" }
 androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "androidxCore" }
 androidx-splashscreen = { module = "androidx.core:core-splashscreen", version.ref = "splashscreen" }
 androidx-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activityCompose" }

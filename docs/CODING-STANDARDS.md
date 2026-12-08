@@ -107,7 +107,8 @@ ctx.hookByName("android.location.LocationManager", "getLastKnownLocation", "loca
 - **「失败就算了」用 `quietly { … }`**（`core/util/Quiet.kt`），不要把 `runCatching { … }` 当语句写：
   后者会报 `Unused return value of 'runCatching'`，而释放 / 清理 / 尽力而为的调用本来就不需要返回值。
   需要留痕时传 `onFailure`：`quietly(onFailure = { XLog.w(TAG, "…", it) }) { … }`；需要分支处理时仍用
-  `runCatching` 的返回值。全仓库现在 0 条该类警告，新增代码请保持。
+  `runCatching` 的返回值。全仓库现在 0 条该类警告，新增代码请保持（`app/build.gradle.kts` 已开
+  `allWarningsAsErrors`，警告会直接变构建失败）。
 - 不允许 `TODO()`、`!!`（除非紧邻判空且能证明）、空 `catch {}` 无日志
 
 ## 10. 注释与文档

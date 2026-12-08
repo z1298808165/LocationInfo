@@ -110,6 +110,10 @@ kotlin {
     // 等价于旧的 -Xjvm-default=all：已用两次编译产物哈希比对验证（357 个 class 完全一致），
     // 接口默认方法仍生成为 JVM default method，注入侧行为不变。
     freeCompilerArgs.addAll("-jvm-default=enable")
+    // 警告即错误：2026-12 清零过一次（191 → 0 条），不锁死就会再长出「把 runCatching 当语句用」这类噪声。
+    // 真需要抑制时在**文件级**写明理由（`@file:Suppress("DEPRECATION")`，见 docs/CODING-STANDARDS.md §9），
+    // 不要关掉这个开关。
+    allWarningsAsErrors.set(true)
   }
 }
 
@@ -123,9 +127,9 @@ dependencies {
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.kotlinx.serialization.json)
 
-  implementation(compose.runtime)
-  implementation(compose.foundation)
-  implementation(compose.ui)
+  implementation(libs.compose.runtime)
+  implementation(libs.compose.foundation)
+  implementation(libs.compose.ui)
 
   // UI 只允许 MIUIX（见 docs/CONTRACTS.md「UI 组件库」）
   implementation(libs.miuix.ui)
