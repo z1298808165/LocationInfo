@@ -215,6 +215,21 @@ adb shell am start -n com.locationinfo.probe/.CameraProbeActivity --es record 1 
 相机报打开失败；`OutputConfiguration` 在 Android 15 只有 `mSurfaces`；8 输出会话全量替换拖垮相机；
 素材目录被 root 建成不可写 → 导入报「格式不支持」。
 
+**2026-12-08 录像成品替换闭环（模拟器 Android 15 / API 35，`emulator-5556`）**
+
+用 `--es record 1` 跑一遍（会话里带 `MediaRecorder` 的 Surface），素材选「动态录屏」`video2.mp4`
+（115768 字节，sha256 `d175c2a1…2e6e2c`）：
+
+| 项 | 结果 | 证据 |
+| --- | --- | --- |
+| 带编码器输出的会话放行 | ✅ | `camera2 session configured outputs=2` → `recorder started`，无 `onConfigureFailed` |
+| 录像成品被素材覆盖 | ✅ | `[CamRecord] 录像成品已替换为素材：动态录屏（380504 -> 115768 字节）` |
+| 成品与素材逐字节一致 | ✅ | `sha256sum files/clips/clip1.mp4` = `d175c2a11d7055937b84f80500620bea663cddfa649d131dd0713fdcca2e6e2c`（与素材相同） |
+| 临时文件不残留 | ✅ | 替换后 `files/clips/` 只剩 `clip1.mp4`（`.li-tmp` 已删） |
+
+同一次跑动还确认了 Hook 数量与其它能力不受影响：`camera: 29`、`location: 33`、`stealth: 63`、`wifi: 19`、
+`ble: 12`、`cellular: 26`、`nfc: 17` 条声明全部装上。
+
 ## 8.5 隐身面：这个功能会不会暴露模块
 
 相机功能是**在目标进程里**跑的一堆 Hook + 线程，必须满足本仓库的隐身要求：
