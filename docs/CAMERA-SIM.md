@@ -184,6 +184,27 @@ HAL 都会 `onConfigureFailed`，应用直接报“相机打开失败”）。
 9. **录像只支持「文件路径」形态**：`MediaRecorder.setOutputFile(String/File)` 与 `MediaMuxer(String, …)`
    能在 `stop()` 后覆盖成品；`FileDescriptor`、`OutputStream`、直接写 MediaStore URI 的应用（部分相机
    直接落库）定位不到具体文件，录像保持真实内容。录制过程中屏幕上也是真实画面。
+10. **「第一次 `endConfigure` 必失败」是 MTK / AVD 的共性，不是我们的 bug**：同样参数第二次就成功
+   （`Function not implemented (-38)` → 重试 → ok）。所以任何「会话改写」相关的失败，先原样重试一次再考虑
+   回退；别把「第一次失败」当成「这台机器不支持」。
+
+## 6.5 预览替换仍然失败时的备选方案（按性价比排序）
+
+「原样重试一次」已经让 MTK + AVD 都能接管预览；万一某台机器真的一直拒绝，按下面的顺序再试，**不要再走回
+「换 SurfaceTexture」这一条**：
+
+1. **换假面的类型**：用 `ImageReader.newInstance(w, h, ImageFormat.PRIVATE, 3).surface` 当假目标。HAL 对
+   「PRIVATE 输出 + GPU 消费」的组合比自定义 `SurfaceTexture` 更常见；我们本来就在 `ImageReader` 上挂了
+   JPEG 覆盖的逻辑，登记/放行链路是现成的。
+2. **去掉预览输出，自己渲染**：会话里只保留 JPEG / YUV / 录像输出（预览那一路直接不传给 HAL），预览面由
+   `CameraFeed` 全权渲染；`addTarget` 里把预览目标丢掉即可（不需要隐藏 API）。代价：只开预览、不拍照的应用
+   会得到「0 输出」的非法会话，需要额外塞一路 `ImageReader(PRIVATE)` 占位；且应用若真的期望预览帧回调
+   （`setRepeatingRequest` 的 target 列表被改），行为会变。
+3. **视图层叠加**（只在「应用自己用 View 显示预览、不取帧」时有效）：把素材画到应用预览 View 之上的
+   `TextureView` / `SurfaceControl` 子层。绕过 HAL，但改不了 `Camera2` 交给应用的数据，「显示假、数据真」，
+   只能作为兜底，且需要改应用的 View 树（风险高）。
+4. **代理 `CameraDevice` / `CameraCaptureSession`**：上游明确劝退（要重写几十个方法、每个 ROM 都要适配），
+   本项目不采用。
 
 ## 8. 验证记录与工具
 
