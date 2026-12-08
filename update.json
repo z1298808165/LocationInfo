@@ -1,8 +1,8 @@
 {
-  "versionName": "1.1.1",
-  "versionCode": 5,
-  "downloadUrl": "https://github.com/z1298808165/LocationInfo/releases/download/v1.1.1/LocationInfo-v1.1.1.apk",
-  "releaseUrl": "https://github.com/z1298808165/LocationInfo/releases/tag/v1.1.1",
-  "changelog": "【改进】\n• 更新弹窗的更新说明改为纯文本展示，不再出现加粗符号、井号标题这类排版标记。\n• 更新说明限高并支持上下滑动，日志再长也不会把弹窗撑满屏幕。\n【修复】\n• 修复较长更新说明看不全的问题（原来只显示前 400 字）。",
-  "publishedAt": "2026-12-07T07:20:33Z"
+  "versionName": "1.2.0",
+  "versionCode": 6,
+  "downloadUrl": "https://github.com/z1298808165/LocationInfo/releases/download/v1.2.0/LocationInfo-v1.2.0.apk",
+  "releaseUrl": "https://github.com/z1298808165/LocationInfo/releases/tag/v1.2.0",
+  "changelog": "【新增】\n• 新增虚拟摄像头：可以把目标应用的相机取景画面换成你导入的视频或图片。\n• 拍照结果也能换成素材画面（可在摄像头页面单独关闭）。\n• 作用应用里可以为每个应用单独指定摄像头素材。\n【改进】\n• 摄像头页面支持素材改名、旋转、镜像与删除，改动不需要重启目标应用。\n• 按应用配置弹窗的内容高度改为跟随屏幕，并自动把刚展开的设置项滚进视野。\n• 导入素材失败时会直接说明原因（权限不足、云相册、文件已失效等）。\n【修复】\n• 修复关闭摄像头模拟后相机仍被接管、导致相机无法正常使用的问题。\n• 修复复杂相机应用（如系统相机）接管后相机打不开的问题，接管失败会自动退回真实相机。\n• 修复图片/视频导入一律提示「格式不支持」的问题。",
+  "publishedAt": "2026-12-08T09:06:43Z"
 }
