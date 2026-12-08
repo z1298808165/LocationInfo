@@ -28,6 +28,7 @@ LocationInfo 是一个 LSPosed 模块（libxposed API 102）：管理端用 Comp
 - **📶 Wi-Fi 模拟** —— 虚拟热点模板、**一键把本机真实 Wi-Fi（含当前连接）扫成模板**、多模板切换、扫描结果注入、连接信息（SSID / BSSID / RSSI / IP）模拟。
 - **🔵 蓝牙模拟** —— 已配对设备列表、BLE 扫描结果注入（含真实广播字节构造）。
 - **🏷 NFC 模拟** —— Reader Mode 标签注入、NDEF 记录（文本 / URI / 原始），`Tag` / `Ndef` 读取兜底。
+- **📷 虚拟摄像头** —— 把目标应用的相机画面替换成你导入的视频或图片（Camera1 + Camera2 取景），拍照也能换成素材画面；旋转 / 镜像在渲染时应用，改素材不需要重启目标应用。
 - **🕶 环境隐藏（反检测，内置常开）** —— 不需要任何开关，注入进程里自动接管：清洗调用栈里的 Xposed / LSPosed / 本模块帧、`File.exists` 路径探测（su / Magisk / Xposed / Frida / 本模块目录）、`Runtime.exec` 里的 `su` / `getprop` / `pm list` / 挂载表、`/proc/self/{maps,smaps,mounts,mountinfo}` 与 `TracerPid`、包列表与运行进程、`mock_location` 与 AppOps 模拟位置标记、调试器与构建指纹（`test-keys` / 模拟器型号）。刻意**不 Hook `Class.forName`**（加固壳的类加载走它，挂上 Hook 会让酷安这类应用启动即崩），Hook 也延后到应用就绪后才安装。原生层扫描（易盾 / 360 加固）仍需 LSPosed「隐藏」+ Shamiko 配合。
 - **🎛 按应用独立配置** —— 每个应用单独开关五项能力，并各自指定定位点、基站模板、Wi-Fi 场景、蓝牙场景、NFC 标签与坐标系；不设置就跟随全局。
 - **🚀 不依赖管理端常驻** —— 配置写在 LSPosed 远程偏好里，目标应用启动时自己读取并生效；管理端被杀掉、甚至从没打开过都不影响。
@@ -142,15 +143,15 @@ adb shell am broadcast -a com.locationinfo.app.action.STOP -n com.locationinfo.a
 
 ```
 app/src/main/java/com/locationinfo/app
-├── core/          纯 Kotlin 领域层：地理计算、路径引擎、模型、基站/Wi-Fi/蓝牙/NFC 构造
-├── data/          AppStore（UI 状态）、RemoteBridge（LSPosed 通道）、日志、地理编码
+├── core/          纯 Kotlin 领域层：地理计算、路径引擎、模型、基站/Wi-Fi/蓝牙/NFC 构造、素材命名规则
+├── data/          AppStore（UI 状态）、RemoteBridge（LSPosed 通道）、日志、地理编码、摄像头素材库
 ├── service/       前台模拟服务、Mock Provider 控制
-├── ui/            Compose + MIUIX：地图、路径、基站、Wi-Fi、蓝牙、NFC、作用应用、设置、日志
-├── xposed/        ModuleEntry、HookContext、ModuleState、各功能 Hook
+├── ui/            Compose + MIUIX：地图、路径、基站、Wi-Fi、蓝牙、NFC、摄像头、作用应用、设置、日志
+├── xposed/        ModuleEntry、HookContext、ModuleState、各功能 Hook（含 hooks/camera 的画面替换）
 └── control/       外部广播控制（默认禁用）
 
-app/src/test/      core 层 JVM 单元测试（地理计算、坐标转换）
-probe/             端到端验证用最小 App（读取定位/基站/Wi-Fi 并输出日志）
+app/src/test/      core 层 JVM 单元测试（地理计算、坐标转换、素材命名）
+probe/             端到端验证用最小 App（读取定位/基站/Wi-Fi，并提供相机预览验证页）
 docs/              开发契约、架构说明、编码规范、审查标准、端到端测试（索引见 docs/README.md）
 assets/            文档配图（logo.png 为方形原图，logo-rounded.png 为文档用圆角矩形版）
 tools/             工程脚本：branding（品牌图生成）、e2e（端到端验证）
@@ -196,6 +197,7 @@ adb logcat -s Probe
 - **系统 Hook 与厂商 SDK 的类名随 ROM 版本变化**，采用多候选 + 反射降级，未覆盖时以真实值透传。
 - **NFC 无法覆盖系统级 NDEF 分发**（需要系统权限），已实现 Reader Mode 注入与 `Tag` / `Ndef` 读取兜底。
 - **蓝牙「真实对外广播」**仅在支持 BLE 外设能力的设备上有效。
+- **虚拟摄像头只替换取景与拍照**：预览（Camera1 / Camera2）与拍照 JPEG 会换成素材画面；直接读 `YUV_420_888` 帧的应用（部分视频通话、扫码 SDK）仍是真实画面，麦克风（录音）替换也不在本版本内。详见 [`docs/CAMERA-SIM.md`](docs/CAMERA-SIM.md)。
 - **隐藏 API 豁免**依赖 LSPosed 注入环境；个别 ROM 需要开启模块的「隐藏 API 豁免」相关选项。
 - **地图瓦片**来自 OSM / 高德公开瓦片服务，需要网络。
 
@@ -208,6 +210,7 @@ adb logcat -s Probe
 - [Leaflet](https://leafletjs.com/) / [OpenStreetMap](https://www.openstreetmap.org/) / [高德开放平台](https://lbs.amap.com/)：地图渲染与瓦片、地点检索
 - [Photon](https://photon.komoot.io/)：OSM 搜索兜底通道
 - 功能对标 [LocusMimic](https://github.com/ModerRAS/LocusMimic)（MIT）并参考其行为文档
+- [Android-CamSwap-OpenSource](https://github.com/zensu357/Android-CamSwap-OpenSource)（GPL-3.0）：虚拟摄像头的接管点、时序与相机 Surface 的踩坑结论参考了它，本仓库按自身约束重写（详见 [`docs/CAMERA-SIM.md`](docs/CAMERA-SIM.md)）
 
 <a id="usage-scope"></a>
 
@@ -223,6 +226,8 @@ adb logcat -s Probe
 你可以自由使用、复制、研究、修改与分发本项目；**分发修改版或二进制构建时必须按 `GPL-3.0-or-later` 提供对应源码并保留同等协议义务**。第三方组件仍各自遵循其上游协议，详见 [LICENSE](LICENSE)。
 
 > **专有组件例外**：`app/libs/amap-search-9.7.1.jar`（高德地图检索 SDK）是第三方专有组件，**不受上述 GPL 授权覆盖**，仍按高德开放平台条款使用。想让分发的 APK 完全落在 GPL 范围内，去掉这个 jar 并改用「地图服务 → 高德 Web 服务 Key」的 REST 通道即可（见[地点搜索通道](#地点搜索通道)）。
+
+> **上游归属**：虚拟摄像头功能的接管点与踩坑结论参考了 [Android-CamSwap-OpenSource](https://github.com/zensu357/Android-CamSwap-OpenSource)（GPL-3.0，与本项目 `GPL-3.0-or-later` 兼容）。本仓库的代码是按自身约束重写的，归属声明同时写在 [LICENSE](LICENSE) 与 [`docs/CAMERA-SIM.md`](docs/CAMERA-SIM.md)。二次分发时请保留这处归属。
 
 项目名称、图标与维护者身份不随本协议授予商标权；公开 fork 与二次分发请明确标注「修改版 / 非官方」。
 

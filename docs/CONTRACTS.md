@@ -226,9 +226,9 @@ ModuleState.featureEnabled(f, pkg) = simulationActive() && isTargetProcess() && 
 
 | 字段 | 作用 |
 | --- | --- |
-| `location / cellular / wifi / ble / nfc` | 该应用是否启用这项能力 |
+| `location / cellular / wifi / ble / nfc / camera` | 该应用是否启用这项能力 |
 | `latitude / longitude` | 该应用使用的固定位置（Hook 侧 `ModuleState.fixFor(pkg)` 优先用它） |
-| `wifiProfileId / cellularProfileId / bleProfileId / nfcProfileId` | 该应用使用的模板 |
+| `wifiProfileId / cellularProfileId / bleProfileId / nfcProfileId / cameraMediaId` | 该应用使用的模板 / 摄像头素材 |
 
 Hook 侧统一通过 `ModuleState.featureEnabled(SimFeature.X, pkg)` 与
 `config.activeWifiProfile(pkg)` 这类**带包名**的解析函数取值；新增 Hook 时不要再直接读全局 `config.xxx.enabled`。
@@ -247,8 +247,62 @@ Hook 侧统一通过 `ModuleState.featureEnabled(SimFeature.X, pkg)` 与
 
 排查顺序：先看 `dumpsys location` 里目标包的注册类型，再看本模块日志有没有 `… 命中`（需要 `logLevel=3`）。
 
-## UI 组件库（必须复用）
+## 虚拟摄像头（Camera1 / Camera2 画面替换）
 
+实现说明与排障见 [`CAMERA-SIM.md`](CAMERA-SIM.md)。这里只列**不能违反的契约**。
+
+### 数据与通道
+
+- 素材导入后**必须复制**进模块私有目录 `files/camera/`（`CameraLibrary`），不许只记用户选的 `content://`：
+  SAF 授权可以被用户撤销，撤销后播放中途就会失败。
+- 注入进程读不到模块私有目录（不同 UID）。素材跨进程走两条通道，**首选 LSPosed 远程文件**
+  （`XposedService.openRemoteFile` 写入 / `XposedInterface.openRemoteFile` 读取；目录只有本模块与 LSPosed
+  能读，与被注入的应用是谁无关），`CameraMediaProvider`
+  （`content://<applicationId>.camera/media/<fileName>`，只读、只接受单个安全文件名）只作**兜底**。
+  **文件名校验只有一处**：`core/camera/CameraRules.isSafeFileName`（有单测），两端都调它，不许各写一套。
+  为什么不再只用 provider：真机与模拟器都出现过 `No content provider`（系统相机、部分应用解析不到导出
+  组件），表现为预览全黑；而 `publish()` 时顺手把素材写进远程文件就绕过了这个问题，导出组件也不再是
+  探测面。
+- `CameraConfig.mediaId` 只是个 id；真正要读文件的是 `CameraMedia.fileName`。
+
+### Hook 约定
+
+- 生效判断：`ModuleState.featureEnabled(SimFeature.CAMERA)` + 至少一个可用素材
+  （`CameraSurfaceMap.shouldHijack()`）。**摄像头不受「开始模拟」总开关约束**，和 Wi-Fi / 蓝牙一致。
+- 装 Hook 的入口是 `hooks/camera/CameraHooks.install(ctx)`，在 `HookInstaller.install` 里以
+  `HookSurface.CAMERA` 挂上；每条 Hook 体内**先判生效、不生效立刻 `chain.proceed()`**。
+- **失败必须放行真实相机**（fail-open）：`eglCreateWindowSurface` 失败、会话改写失败、素材打不开时，
+  一律走 `chain.proceed()` 用应用原来的 Surface —— 宁可没替换，也不要给目标应用一片黑。
+- **假 Surface 必须被消费**：交给相机的假 `SurfaceTexture` 要 `CameraGlRenderer.attachDrain()` 读掉，
+  否则相机 HAL 会堵在 `dequeueBuffer`，预览直接卡死（真机复现过）。
+- **输出窗口表面必须跟随应用 Surface 的几何**：`SurfaceView` 的 `setFixedSize` / 布局变化发生在相机起来
+  之后，早先建的 EGL 窗口表面会被 `BLASTBufferQueue` **拒绝**（日志
+  `rejecting buffer:active_size=... requested_size=... buffer{size=...}`），`eglSwapBuffers` 却返回成功 ——
+  表现就是「日志说渲染了、界面全黑」。所以 `CameraGlRenderer.ensureWindowSurface()` 每帧比对几何并重建，
+  只在通过时才算画成功（模拟器上 `1080x1800 -> 1280x720` 重建后画面才出来）。
+- **会话输出与请求目标必须同时改写**：只改 `addTarget` 不改 `createCaptureSession` 的输出，HAL 会拒绝
+  （真机 MIUI 相机表现为 `onConfigureFailed` → `onCameraException` → 「相机打不开」）；反过来只改会话不改
+  请求会拿到黑画面。
+- **必须 hook 全部 `createCaptureSession*` 重载**：包括 `Executor` 版本，以及回调藏在
+  `SessionConfiguration.mStateCallback` 里的隐藏单参数版本（MIUI 相机走的就是它）。只 hook
+  `(List, StateCallback, Handler)` 会出现「addTarget 换了、会话没换」的致命组合。
+- **每个会话只接管一个预览面**（`CameraSurfaceMap.hijackOne`）：应用可能一次开 8 个输出，
+  全量替换等于 8 条渲染链路 + 8 个 MediaPlayer，既慢又更容易被 HAL 拒绝。
+- **`OutputConfiguration` 的 Surface 字段要探测 `mSurface` 与 `mSurfaces` 两种**：Android 15 只有后者，
+  只找前者会静默跳过改写。
+- **`ImageReader` 的 Surface 一律保留真实**：拍照要靠真实采集流程，只在
+  `acquireNextImage` / `acquireLatestImage` 之后覆盖 JPEG 的 plane buffer。
+- **接管失败必须能回退**：包装会话回调，`onConfigureFailed` 时撤销改写 + `bypassCurrentDevice` +
+  用原始参数重调原方法；本次相机设备之后一律放行真实相机。
+- 假预览面固定 `1280×720`（`CameraSurfaceMap.PREVIEW_WIDTH/HEIGHT`）：应用 Surface 的尺寸读不到，
+  改写失败时整体放弃，不做「半套替换」。
+
+### 已知缺口（改这一块前先看）
+
+YUV_420_888 取帧不替换、麦克风不替换、Camera1 的 NV21 预览回调不触发、高速/可重处理会话不处理。
+完整清单与原因见 [`CAMERA-SIM.md`](CAMERA-SIM.md) §6。
+
+## UI 组件库（必须复用）
 `app/src/main/java/com/locationinfo/app/ui/components/Ui.kt`：
 
 > **玻璃框架（2026-12 起）**：`ScreenScaffold` 的顶栏是 **GlassTopAppBar 叠加在内容之上**，
@@ -628,6 +682,11 @@ BackHandler(enabled = editingId != null) { editingId = null }   // 先收起编�
   `onDismissFinished` 再回调，所以调用点保持 `if (show) AppDialog(...)` 也能播完退场，不要自己再提前移除。
 - 尺寸用官方 `DialogDefaults.MaxWidth`（420dp）/ `DialogDefaults.insideMargin`（24dp）；
   平板 / 横屏宽版由调用点判断后单独传 `maxWidth`。
+- **内容区高度按屏幕算，不要写死**：`AppOverrideDialog` 以前写死 `heightIn(max = 460.dp)`，结果最后一项
+  （摄像头）展开后的「摄像头素材」行正好被裁在可视区外 —— 用户看到的就是「打开了开关，却只有跟随全局」。
+  现在用 `screenHeightDp * 0.62` 并夹在 `360..560dp`。
+- **点了开关后展开的二级项必须 `bringIntoView()`**：`BringIntoViewRequester` + `LaunchedEffect`，
+  开关打开 / 候选列表展开时都滚一次；否则「弹窗内就地展开」在滚动区底部等于不存在。
 - 动作按钮用 `GlassDialogButton`：次要动作 `Normal`、主操作 `Primary`、清空/删除类 `Destructive`；
   高度用默认 50dp，文字统一 `MiuixTheme.textStyles.button`，不要传 `minHeight` / 裸 `sp`。
 
@@ -703,7 +762,7 @@ MapView(
   `SimulationService.tick()` 只有在 `route.playing`（或摇杆激活）时才推进 `RouteEngine`；
   只开定位时 `LocationFix` 固定为 `config.location`，不会因为存在路线模板就自己跑起来。
 - **各能力开关互不牵连**：`ModuleState.featureEnabled()` 只有 `SimFeature.LOCATION` 受「开始模拟」总开关
-  （`config.simulationEnabled`）约束；Wi-Fi / 蓝牙 / 基站 / NFC 只看各自的 `enabled`，
+  （`config.simulationEnabled`）约束；Wi-Fi / 蓝牙 / 基站 / NFC / 摄像头只看各自的 `enabled`，
   不应该出现「打开 Wi-Fi 开关却什么都不发生」。
 
 ## 环境隐藏（反检测，内置常开 / 无开关）

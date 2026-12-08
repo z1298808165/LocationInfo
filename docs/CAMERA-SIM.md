@@ -1,0 +1,228 @@
+# 虚拟摄像头（相机画面替换）实现说明
+
+本文记录「把目标应用的相机画面换成我们选择的视频 / 图片」这件事在本项目里是怎么做的、为什么这么做、
+哪些结论来自上游项目、以及**目前明确没做的部分**。改动这一块之前请先读完，尤其是「已知缺口」一节。
+
+## 1. 目标与边界
+
+| 项目 | 结论 |
+| --- | --- |
+| 支持的系统相机 API | Camera1（`android.hardware.Camera`）、Camera2（`android.camera2` 的 `createCaptureSession` 三分支） |
+| 替换的画面 | 预览 / 取景（`SurfaceTexture` 与 `SurfaceHolder` 两条路）、拍照得到的 JPEG |
+| 素材类型 | 本地视频（`MediaPlayer` 能解的容器：MP4 / MKV / WebM / 3GP …）、图片（静止画面） |
+| 不做 | 网络串流（RTSP / RTMP / HLS / DASH）—— 需要 ExoPlayer，与「不新增 Gradle 依赖」冲突；麦克风（录音）替换 —— 见 §6 |
+| 生效条件 | `AppConfig.camera.enabled`（可按应用覆盖）+ 至少一个可用素材 + 目标进程被 LSPosed 注入 |
+
+## 2. 为什么是这个设计
+
+相机这条链路的难点不是「解码一帧视频」，而是**应用手里的那个 `Surface` 只能有一个生产者**：
+
+- `TextureView` / `SurfaceView` 的 `Surface` 由应用创建，生产者位置本来留给相机 HAL；
+- 我们要么把画面交给 HAL 让它写（那就是真实画面），要么自己当生产者（那 HAL 就不能碰它）。
+
+最终采用的方案（与上游 CamSwap 结论一致）是 **「换 Surface，不代理 CameraDevice」**：
+
+1. 应用交给相机的每个预览 `Surface`，我们交给相机一个**同尺寸的假 `Surface`**（背后是我们自己的
+   `SurfaceTexture`，用 GL 读掉，见下）；
+2. 应用真正的 `Surface` 由 `CameraGlRenderer` 用 EGL 直接画上素材画面；
+3. `ImageReader`（拍照 JPEG / YUV 流）的 `Surface` **不换**，让真实采集流程走完 —— 拍照最后一步只把
+   JPEG 字节覆盖掉。
+
+不代理 `CameraDevice` 的原因：`CameraDevice` / `CameraCaptureSession` / `CaptureRequest` 的隐藏成员与
+ROM 实现差异极大，真正代理要重写几十个方法，且任何一处签名不匹配都会让目标应用的相机直接崩。
+只换 `Surface` 的代价是必须同时改**会话输出列表**与**请求目标**（两者必须一致，否则 HAL 拒绝采集），
+这一点在 §3 里逐条列出。
+
+**假 Surface 必须被读掉**：`Surface` 背后是 BufferQueue，没人 `updateTexImage` 时缓冲很快填满，
+相机 HAL 会在 `dequeueBuffer` 上阻塞 —— 表现是「预览卡死 / 一帧都不出」。所以
+`CameraGlRenderer.attachDrain()` 把自己的 GL 上下文 `attachToGLContext` 到那条假纹理上，
+每来一帧就 `updateTexImage()` 丢掉。
+
+## 3. 接管点清单
+
+### Camera1（`app/.../xposed/hooks/camera/Camera1Hooks.kt`）
+
+| 方法 | 处理 |
+| --- | --- |
+| `setPreviewTexture(SurfaceTexture)` | 记住应用纹理 → `setDefaultBufferSize` 对齐相机预览尺寸 → 用 `new Surface(appTexture)` 起播放链路 → 把交给 HAL 的纹理换成假纹理 |
+| `setPreviewDisplay(SurfaceHolder)` | 交给相机一个假 `SurfaceHolder`（`getSurface()` 返回假 Surface）；`SurfaceView` 的 Surface 此时可能还没建好 |
+| `startPreview()` | `SurfaceHolder` 那条路在这里才拿到有效 Surface，这时起播放链路 |
+| `stopPreview()` / `release()` | 拆播放链路、释放假 Surface |
+| `takePicture(...)`（3 / 4 参数） | 用素材当前画面压 JPEG，回调应用的 `PictureCallback`，**不调用原方法**（否则真实相机会把真实场景拍下来） |
+
+### Camera2（`app/.../xposed/hooks/camera/Camera2Hooks.kt`）
+
+| 方法 | 处理 |
+| --- | --- |
+| `CameraDeviceImpl.createCaptureSession*`（**全部重载**） | 按方法名 hook：`List<Surface>` / `List<OutputConfiguration>` / `SessionConfiguration`，以及 `Handler` 与 `Executor` 两种回调形态 |
+| 隐藏的 `createCaptureSession(SessionConfiguration)`（单参数） | 回调藏在 `SessionConfiguration.mStateCallback` 里；替换该字段实现「可回退」接管 |
+| `CaptureRequest.Builder.addTarget(Surface)` | **只**把「会话里已接管的那一个输出面」改成假 Surface |
+| `ImageReader.newInstance` / `ImageReader.Builder.build`（API 33+） | 登记 Surface → 格式 / 尺寸，用于区分「预览面」与「读者面」 |
+| `ImageReader.acquireNextImage` / `acquireLatestImage` | 结果若是 JPEG，就用素材画面覆盖它的 plane buffer |
+| `CameraDeviceImpl.close` | 释放本次相机的渲染链路 |
+
+**每个会话只接管一个预览面**：真机 MIUI 相机一次会话有 8 个输出（预览 / 快速预览 / JPEG×2 / YUV 调优流…），
+全量替换会给每个输出面都起一条渲染链路（8 个 GL 线程、视频时 8 个 MediaPlayer），既慢又更容易被 HAL 拒绝。
+
+## 4. 数据流
+
+```
+管理端（本 App 进程）                          注入进程（目标应用）
+┌───────────────────────────┐               ┌──────────────────────────────────────┐
+│ 选素材 → 复制进 files/camera │               │ 读 ModuleState.config.camera         │
+│ CameraLibrary (元数据探测)   │               │  CameraSurfaceMap.shouldHijack()      │
+│ publish() → 写 LSPosed 远程文件│               └───────────┬──────────────────────────┘
+└──────────┬────────────────┘                              │
+           │  远程文件 cam_<file>（首选） / provider（兜底）  │  CameraFeed.openSource()
+           └──────────────────────────────────────────────▶│
+                                                            ▼
+                                                    CameraFeed（MediaPlayer / 位图）
+                                                           │  写进 renderer 的输入纹理
+                                                           ▼
+                                                    CameraGlRenderer（EGL + GLES20）
+                                                           │  eglSwapBuffers
+                                                           ▼
+                                                    应用自己的 Surface（TextureView / SurfaceView）
+```
+
+要点：
+
+- **素材必须复制到模块私有目录**：SAF 的读权限可以被用户在系统设置里撤销，撤销后播放中途就会失败。
+- **跨进程用的是 LSPosed 远程文件**（`openRemoteFile`，目录
+  `/data/adb/lspd/modules/<user>/<module>/files/`，只有模块和 LSPosed 能读，SELinux 保护）。 管理端在每次
+  `publish()` 时按需把素材写过去。**不要**指望导出的 `ContentProvider`：真机（MIUI 相机之外的场景）与
+  模拟器都出现过 `No content provider`，系统相机、部分应用直接解析不到 → 预览全黑。 provider 代码保留只作兜底。
+- **输出窗口表面的几何必须跟着应用 Surface 走**：`SurfaceView` 的尺寸变化发生在相机起来之后，
+  旧的 EGL 窗口表面会被 `BLASTBufferQueue` 拒绝（`rejecting buffer:active_size=1280x720,
+  requested_size=1280x720 buffer{size=1080x1800}`），而 `eglSwapBuffers` 仍然返回成功 ——
+  这就是「渲染日志正常、界面全黑」的真正原因，见 `CameraGlRenderer.ensureWindowSurface()`。
+- **`OutputConfiguration` 的 Surface 字段要两种都探测**：Android 15 实测只有 `mSurfaces`（List，共享输出），
+  没有 `mSurface`。只找 `mSurface` 会让会话改写「静默跳过」→ addTarget 换了假 Surface、会话输出没换 →
+  HAL 拒绝配置 → 应用报「相机打开失败」。见 `Camera2Hooks.surfaceField / surfacesField`。
+- **接管失败必须能回退**：会话回调被包了一层，`onConfigureFailed` 时撤销改写、让本次相机设备不再接管
+  （`CameraSurfaceMap.bypassCurrentDevice`），并用原始参数重新调一次原方法。宁可这次没替换，也不能让应用
+  用不了相机。
+- 渲染走 `GL_TEXTURE_EXTERNAL_OES` + `samplerExternalOES`，旋转 / 镜像在顶点矩阵里做，
+  **不改原始文件**，改角度也不需要重开播放器。
+
+## 5. 与上游项目的关系（协议合规）
+
+接管点、时序、以及下列踩坑结论来自 [Android-CamSwap-OpenSource](https://github.com/zensu357/Android-CamSwap-OpenSource)
+（**GPL-3.0**，与本项目 `GPL-3.0-or-later` 兼容）：
+
+- 「换 Surface 而不是代理 `CameraDevice`」的整体策略，以及必须同时改写会话输出与请求目标；
+- 假 `SurfaceTexture` 必须有消费者，否则 HAL 会在 `dequeueBuffer` 阻塞；
+- Camera2 拍照替换用「保留真实 JPEG 输出、最后覆盖 plane buffer 字节」而不是自己造 `Image`；
+- Camera1 `takePicture` 直接回调应用、不执行原方法；
+- 素材跨进程必须走 `ContentProvider` 的 PFD。
+
+本仓库的实现是**重写**的：上游依赖 ExoPlayer / Coil / Material3 / NDK(Dobby)，与本项目
+[`CONTRACTS.md`](CONTRACTS.md) 的「不新增依赖 / UI 只用 MIUIX」冲突，因此播放链路换成框架自带的
+`MediaPlayer` + `EGL14/GLES20`，UI 用 MIUIX 重画，配置模型并入 `AppConfig`（上游是独立的
+`cs_config.json`）。归属声明写在 [`LICENSE`](../LICENSE) 与 `README.md` 的「开源协议」小节。
+
+## 6. 已知缺口（重要）
+
+1. **YUV_420_888 取帧不替换**：`ImageReader` 的 YUV 输出保留真实相机。微信 / WhatsApp / LINE 的视频
+   通话、部分扫码 SDK 走这条链路，它们看到的仍是真实画面。补它需要「内部 ImageReader + MediaCodec
+   解 YUV + 伪造 `Image`」的整套链路（上游为此写了一万多行兼容逻辑），属于下一轮。
+2. **麦克风不替换**：Java 层 `AudioRecord.read` 能接管，但 AAudio / OpenSLES 走原生，要 NDK + 内联 Hook，
+   本项目不做原生（见 `CONTRACTS.md` 的依赖红线）。
+3. **Camera1 的 NV21 预览回调不触发**：帧被 HAL 写进了假纹理，`setPreviewCallback*` 不会回调。
+   依赖它的老视频通话 SDK 会「画面不动」。
+4. **假预览面固定 1280×720**：应用请求的预览尺寸读不到（`Surface` 不暴露尺寸），个别机型若不支持该尺寸，
+   会话创建会失败 —— 失败时代码整体放行真实相机（`rewriteSurfaceList` 返回 null），不会崩。
+5. **不处理高速会话 / 可重处理会话 / 共享输出**：`SessionConfiguration` 的 `mInputConfiguration`、
+   共享 Surface 列表没有改写，这类管线按真实相机处理。
+6. **视频音轨默认静音**：避免和正在录音的目标应用互相干扰；`camera.muteAudio` 目前固定静音，
+   没有接「把素材声音播出来」的开关。
+7. **Camera2 拍照在 AVD 上验不了**：Android 15 的 `sdk_gphone64_x86_64` 里，相机 HAL 给
+   `ImageReader(JPEG)` 的 BLOB 缓冲区几何不对，一旦 `Image.getPlanes()` 就触发
+   `Abort message: 'RGBA override BLOB format buffer should have height == width'` 直接 SIGABRT。
+   **关掉本模块也一样崩**（已做对照），属于模拟器问题；Camera2 拍照替换只能在真机上验证。
+   验证工具：`probe` 的 `CameraProbeActivity`（见 §8）。
+8. **AOSP 自带相机（`com.android.camera2`）在 AVD 上仍是黑屏**：它的预览自己建了两块 Surface
+   （实测 EGL 尺寸 `1856×1392` 与 `1024×768`）、并在会话里用了我们没改写的管线；素材能读到、目标也重定向了，
+   但画面没进屏。这类「应用自建非标准管线」只能逐个应用验证（上游文档也把它们列为「需单独设备验证」）。
+   普通应用 / 我们自己的 probe（TextureView 与 SurfaceView 两种预览）都正常。
+
+## 8. 验证记录与工具
+
+`probe` 里有一个专用页面 `CameraProbeActivity`（tag `ProbeCam`），不需要点屏幕就能跑：
+
+```powershell
+adb shell am start -n com.locationinfo.probe/.CameraProbeActivity                 # Camera2 只预览（TextureView）
+adb shell am start -n com.locationinfo.probe/.CameraProbeActivity --es view surface # Camera2 只预览（SurfaceView）
+adb shell am start -n com.locationinfo.probe/.CameraProbeActivity --es api 1 --es photo 1  # Camera1 + 拍照 3 次
+adb shell am start -n com.locationinfo.probe/.CameraProbeActivity --es photo 1     # Camera2 额外抓 JPEG（AVD 上会崩，见 §6.7）
+```
+
+它会把拍到的 JPEG 存到 `files/shots/shotN.jpg`（`adb shell run-as com.locationinfo.probe cat … >` 取出），
+并在日志里打 `bytes / head / mean=平均色` —— 素材换成纯色图时，`mean=255,0,254` 就说明替换成功。
+
+**2026-12-07 实测（AVD `sdk_gphone64_x86_64` / Android 15 / LSPosed 2.2.2 / KernelSU）**
+
+| 项 | 结果 | 证据 |
+| --- | --- | --- |
+| Hook 安装 | ✅ 16 条（Camera1 8 + Camera2 8） | `Engine] camera: 16 条声明 -> 16 个方法` |
+| 素材跨进程（远程文件） | ✅ | 管理端写出 `cam_img1.jpg` 等到 `/data/adb/lspd/modules/0/com.locationinfo.app/files/` |
+| Camera1 预览（TextureView） | ✅ 预览区纯品红 | 截图取样 `(255, 0, 254)`；`Camera1 预览已接管（TextureView，1280×720）` |
+| Camera1 拍照 | ✅ 3 次连拍全是素材 | 每次 `6162 字节 / head FF D8 FF E0 / mean=255,0,254` |
+| Camera2 预览（TextureView） | ✅ 预览区纯品红 | `camera2 session configured outputs=1` + 截图 `(255, 0, 254)` |
+| Camera2 预览（SurfaceView） | ✅ 预览区品红 | `重建窗口表面：geometry 1080x1800 -> 1280x720` 后截图 `(232,0,231)` |
+| 视频素材 | ✅ 画面在动 | `已渲染 1/120/240 帧`；两张截图预览区差异 21.8% 像素 |
+| Camera2 拍照 | ⚠️ AVD 无法验证 | 见 §6.7（关掉模块同样崩） |
+| AOSP 自带相机 App | ⚠️ 仍黑屏 | 见 §6.8 |
+
+真机（Redmi K2311 / HyperOS，MIUI 相机）上已确认：模块注入成功、15 条 Hook 装上、Camera2 会话输出
+改写与请求目标重定向生效且相机未崩、素材 PFD 打开成功、GL 目标表面 `1440×1080` 且连续渲染 720+ 帧；
+**画面肉眼确认与 Camera2 拍照未完成**（设备重启后 adb 掉线）。
+
+**2026-12-08 真机复测（Redmi K2311 / HyperOS / Android 15 / LSPosed）**
+
+| 项 | 结果 | 证据 |
+| --- | --- | --- |
+| 开关关闭时相机可用 | ✅ | `enableCameraControls: enable = true`，`CamSurface` 无接管日志 |
+| 开关打开 + MIUI 相机 | ✅ 可用且已被替换 | `会话输出已改写：接管 1 个预览面（共 8 个输出）`；截图预览区 59% 为素材品红（中间区域精确 `255,0,254`）；无 `onConfigureFailed` |
+| 图片导入 | ✅ | 选 `magenta.jpg` → 新素材 `…-magenta.jpg` 落进 `files/camera/` 并出现在列表 |
+| 视频导入 | ✅ | 选 `vid_test.mp4` → 列表显示「视频 · 640×480」 |
+
+真机上踩过并修掉的问题（都记在 §4 / §6 里）：会话走 Executor/隐藏单参数重载导致「只换 addTarget 不换会话」→
+相机报打开失败；`OutputConfiguration` 在 Android 15 只有 `mSurfaces`；8 输出会话全量替换拖垮相机；
+素材目录被 root 建成不可写 → 导入报「格式不支持」。
+
+## 9. 素材导入失败怎么查
+
+导入失败会直接把原因显示在提示条上（不再是笼统的「格式不支持」），同时写入 logcat（tag `LocationInfo`）：
+
+```powershell
+adb logcat -s LocationInfo:V | Select-String "import:|CamLib"
+```
+
+| 提示 | 含义 / 处理 |
+| --- | --- |
+| 素材目录不可写（权限异常） | `files/camera/` 被别的工具（root、备份还原）建成了别人所有；卸载重装模块即可 |
+| 没有读取这个文件的权限（云相册…） | 图片在云端，先下载到本地再导入 |
+| 系统里找不到这个文件 | provider 已失效，重新选一次 |
+| 读取文件失败：… | 其它 IO 异常，日志里有完整堆栈 |
+
+## 7. 排障
+
+```powershell
+# 目标应用里有没有装上 / 有没有接管
+adb logcat -s LocationInfo:V | Select-String "Cam1|Cam2|CamFeed|CamSurface|CamGL"
+```
+
+日志关键字：
+
+| 关键字 | 含义 |
+| --- | --- |
+| `预览已替换为素材` | 接管成功，应用 Surface 上已经是素材画面 |
+| `GL 初始化失败` | `eglCreateWindowSurface` 失败（Surface 无效 / 应用在没 Surface 时就开始画） |
+| `会话输出已改写为虚拟 Surface` | Camera2 的会话输出替换生效 |
+| `MediaPlayer 错误` | 素材容器不被支持（换一个 MP4/H.264 素材试） |
+| `拍照结果已替换为素材画面` | 拍照替换生效 |
+| `保留真实照片` | JPEG 容量不够 / 素材解码失败，这次拍照是真实画面 |
+
+排查顺序：先确认「应用走的是 Camera1 还是 Camera2」（日志里 `Cam1` / `Cam2` 前缀）→ 再确认素材能否
+被 `MediaPlayer` 解开（拿同一个文件用系统播放器放一遍）→ 最后看是不是走了 YUV 链路（§6.1）。

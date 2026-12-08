@@ -40,12 +40,28 @@ Android / Kotlin direct dependencies:
   https://github.com/libxposed/api.
 
 Bundled web assets:
-
 - Leaflet 1.9.4 (app/src/main/assets/map/leaflet.js, leaflet.css):
   BSD-2-Clause, https://github.com/Leaflet/Leaflet.
 - Map tiles and geocoding results are requested at runtime from OpenStreetMap /
   高德 / 百度 / Google public services; that data is not part of this
   repository and stays under the respective providers' terms.
+
+Referenced upstream projects (design and behaviour, no vendored source):
+
+- Android-CamSwap-OpenSource (https://github.com/zensu357/Android-CamSwap-OpenSource),
+  GPL-3.0. The virtual-camera feature follows that project's interception
+  points, call timing, and the field-tested pitfalls around camera surfaces:
+  a fake Surface must be continuously drained or the camera HAL blocks in
+  dequeueBuffer; session outputs and capture request targets have to be rewritten
+  together; Camera2 photo replacement overwrites the JPEG Image plane buffer
+  instead of fabricating an Image; Camera1 takePicture never runs the original
+  method; and cross-process media has to go through a read-only ContentProvider
+  file descriptor. The implementation in this repository is a rewrite for this
+  project's constraints (MediaPlayer + EGL/GLES instead of ExoPlayer, MIUIX
+  instead of Material3, no NDK or native hooking); see docs/CAMERA-SIM.md.
+  The upstream is GPL-3.0 and this project is GPL-3.0-or-later, so the reuse is
+  license compatible. Redistributing this work keeps both the GPL obligations
+  and this attribution.
 
 Proprietary components (NOT covered by the GPL grant above):
 
