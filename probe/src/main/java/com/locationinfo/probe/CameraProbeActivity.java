@@ -66,6 +66,8 @@ public class CameraProbeActivity extends Activity
   private boolean useCamera1;
   private boolean wantPhoto;
   private boolean wantRecord;
+  /** `--es config 1`：用 `OutputConfiguration` 重载建会话（覆盖 mSurface / mSurfaces 反射改写那条路径）。 */
+  private boolean wantConfig;
   private android.media.MediaRecorder recorder;
   private android.view.Surface recorderSurface;
   private boolean useSurfaceView;
@@ -78,6 +80,7 @@ public class CameraProbeActivity extends Activity
     useCamera1 = "1".equals(getIntent().getStringExtra("api"));
     wantPhoto = "1".equals(getIntent().getStringExtra("photo"));
     wantRecord = "1".equals(getIntent().getStringExtra("record"));
+    wantConfig = "1".equals(getIntent().getStringExtra("config"));
     useSurfaceView = "surface".equals(getIntent().getStringExtra("view"));
     Log.i(
         TAG,
@@ -85,6 +88,10 @@ public class CameraProbeActivity extends Activity
             + useCamera1
             + " photo="
             + wantPhoto
+            + " record="
+            + wantRecord
+            + " config="
+            + wantConfig
             + " sdk="
             + android.os.Build.VERSION.SDK_INT);
 
@@ -424,8 +431,7 @@ public class CameraProbeActivity extends Activity
       if (recorderSurface != null) {
         requestBuilder.addTarget(recorderSurface);
       }
-      device.createCaptureSession(
-          outputs,
+      CameraCaptureSession.StateCallback stateCallback =
           new CameraCaptureSession.StateCallback() {
             @Override
             public void onConfigured(CameraCaptureSession configured) {
@@ -451,8 +457,30 @@ public class CameraProbeActivity extends Activity
               Log.e(TAG, "camera2 session configure failed");
               setStatus("会话创建失败");
             }
-          },
-          handler);
+          };
+      if (wantConfig) {
+        // --es config 1：走 SessionConfiguration（内部是一批 OutputConfiguration），
+        // 覆盖「mSurface / mSurfaces 反射改写」那条路径 —— MIUI 相机用的就是它
+        List<android.hardware.camera2.params.OutputConfiguration> configs = new ArrayList<>();
+        for (android.view.Surface surface : outputs) {
+          configs.add(new android.hardware.camera2.params.OutputConfiguration(surface));
+        }
+        java.util.concurrent.Executor executor = handler::post;
+        android.hardware.camera2.params.SessionConfiguration sessionConfig =
+            new android.hardware.camera2.params.SessionConfiguration(
+                android.hardware.camera2.params.SessionConfiguration.SESSION_REGULAR,
+                configs,
+                executor,
+                stateCallback);
+        Log.i(
+            TAG,
+            "camera2 createCaptureSession(SessionConfiguration, OutputConfiguration x"
+                + configs.size()
+                + ")");
+        device.createCaptureSession(sessionConfig);
+      } else {
+        device.createCaptureSession(outputs, stateCallback, handler);
+      }
     } catch (Throwable t) {
       Log.e(TAG, "createSession2 failed", t);
       setStatus("建会话失败：" + t);
