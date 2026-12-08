@@ -3,6 +3,7 @@ package com.locationinfo.app.xposed.hooks.camera
 import android.content.Context
 import com.locationinfo.app.core.model.CameraMedia
 import com.locationinfo.app.core.model.CameraMediaKind
+import com.locationinfo.app.core.util.quietly
 import com.locationinfo.app.xposed.HookContext
 import com.locationinfo.app.xposed.util.XLog
 import io.github.libxposed.api.XposedInterface
@@ -24,6 +25,12 @@ import java.util.WeakHashMap
 internal object RecordedMediaHooks {
 
   private const val TAG = "CamRecord"
+
+  /** 复制素材用的缓冲区：64 KB（太小系统调用多，太大对目标进程堆也不友好）。 */
+  private const val COPY_BUFFER_BYTES = 64 * 1024
+
+  /** 临时文件后缀：和成品同目录，保证 `renameTo` 是同文件系统内的原子改名。 */
+  private const val TEMP_SUFFIX = ".li-tmp"
 
   /** MediaRecorder / MediaMuxer 实例 → 成品文件路径（弱引用，应用释放后自动回收）。 */
   private val outputPaths = WeakHashMap<Any, String>()
@@ -93,7 +100,7 @@ internal object RecordedMediaHooks {
     for (ctor in owner.declaredConstructors) {
       val first = ctor.parameterTypes.firstOrNull() ?: continue
       if (first != String::class.java) continue
-      runCatching { ctor.isAccessible = true }
+      quietly { ctor.isAccessible = true }
       if (
           ctx.hook(ctor, "camera.muxer.output") { chain: XposedInterface.Chain ->
             val result = chain.proceed()
@@ -136,6 +143,9 @@ internal object RecordedMediaHooks {
    * 把 [instance] 记录下来的成品文件换成素材视频。
    *
    * 前置条件（任一不满足就原样返回）：摄像头模拟开着、素材存在且是视频、目标文件确实存在。
+   *
+   * 写入方式：**流式复制到同目录临时文件，再改名覆盖**。不用「整段读进内存」是因为素材可能是几十上百 MB， 而这段代码跑在**目标应用**的进程里 ——
+   * 撑爆它的堆等于让应用崩掉，违反「Hook 不能影响目标进程」。 临时文件也保证替换失败时原成品不会被写成半个文件。
    */
   private fun replaceRecorded(instance: Any?) {
     if (instance == null) return
@@ -155,23 +165,51 @@ internal object RecordedMediaHooks {
       XLog.d(TAG, "录像成品文件不存在，跳过替换：$path")
       return
     }
-    val bytes = readAll(context, media)
-    if (bytes == null || bytes.isEmpty()) {
+    val before = target.length()
+    val dir = target.parentFile
+    if (dir == null) {
+      XLog.w(TAG, "录像成品没有父目录，跳过替换：$path")
+      return
+    }
+    val temp = File(dir, "${target.name}$TEMP_SUFFIX")
+    val copied = copyMaterial(context, media, temp)
+    if (!copied || temp.length() <= 0L) {
+      temp.delete()
       XLog.w(TAG, "读取素材失败，录像保持原样：${media.name}")
       return
     }
-    val before = target.length()
-    FileOutputStream(target, false).use { out -> out.write(bytes) }
+    // 改名是原子的；个别目录（应用私有目录被 MediaStore 之类接管）不允许改名，退回用临时文件覆盖
+    if (!runCatching { temp.renameTo(target) }.getOrDefault(false)) {
+      val overwritten =
+          runCatching {
+                temp.inputStream().use { input ->
+                  FileOutputStream(target, false).use { output ->
+                    input.copyTo(output, COPY_BUFFER_BYTES)
+                  }
+                }
+              }
+              .onFailure { XLog.w(TAG, "覆盖录像成品失败，保留原文件", it) }
+              .isSuccess
+      temp.delete()
+      if (!overwritten) return
+    }
     XLog.i(TAG, "录像成品已替换为素材：${media.name}（${before} -> ${target.length()} 字节）")
   }
 
-  private fun readAll(context: Context, media: CameraMedia): ByteArray? {
-    val descriptor = CameraFeed.openSource(context, media) ?: return null
+  /** 把素材流式写进 [target]；不读整块内存，异常只记日志。 */
+  private fun copyMaterial(context: Context, media: CameraMedia, target: File): Boolean {
+    val descriptor = CameraFeed.openSource(context, media) ?: return false
     return runCatching {
           descriptor.use { pfd ->
-            java.io.FileInputStream(pfd.fileDescriptor).use { input -> input.readBytes() }
+            java.io.FileInputStream(pfd.fileDescriptor).use { input ->
+              FileOutputStream(target, false).use { output ->
+                input.copyTo(output, COPY_BUFFER_BYTES)
+              }
+            }
           }
+          true
         }
-        .getOrNull()
+        .onFailure { XLog.w(TAG, "写临时文件失败：${target.name}", it) }
+        .getOrDefault(false)
   }
 }
