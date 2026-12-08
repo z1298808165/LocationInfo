@@ -90,5 +90,13 @@
                 <action android:name="com.locationinfo.app.action.APPLY_CONFIG" />
             </intent-filter>
         </receiver>
+
+        <!-- 虚拟摄像头素材：注入进程（目标应用）读不到模块私有目录，只能经这个只读 provider 拿 PFD。
+             URI 只接受单个安全文件名，读不到 files/camera 以外的任何文件；详见 CameraMediaProvider 的注释。 -->
+        <provider
+            android:name=".data.CameraMediaProvider"
+            android:authorities="${applicationId}.camera"
+            android:exported="true"
+            android:grantUriPermissions="true" />
     </application>
 </manifest>

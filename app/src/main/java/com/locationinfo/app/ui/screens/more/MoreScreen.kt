@@ -76,6 +76,14 @@ fun MoreScreen(onOpen: (String) -> Unit) {
                 else "Reader Mode 标签注入与 NDEF 读取",
             onClick = { onOpen("nfc") },
         )
+        Entry(
+            icon = R.drawable.ic_camera,
+            title = "虚拟摄像头",
+            summary =
+                if (config.camera.enabled) "已启用 · ${config.camera.media.size} 个素材"
+                else "把相机画面替换成视频或图片",
+            onClick = { onOpen("camera") },
+        )
       }
 
       VerticalGap()

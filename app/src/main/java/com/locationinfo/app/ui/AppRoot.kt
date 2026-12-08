@@ -84,6 +84,7 @@ enum class Dest(val key: String) : NavKey {
   WIFI("wifi"),
   BLE("ble"),
   NFC("nfc"),
+  CAMERA("camera"),
   APPS("apps"),
   SETTINGS("settings"),
   MAP_SERVICE("mapService"),
@@ -296,6 +297,8 @@ private fun AppRootContent(window: Window, onBottomBarInset: (Dp) -> Unit) {
             Dest.WIFI -> WifiScreen(onBack = { goBack() })
             Dest.BLE -> BleScreen(onBack = { goBack() })
             Dest.NFC -> NfcScreen(onBack = { goBack() })
+            Dest.CAMERA ->
+                com.locationinfo.app.ui.screens.camera.CameraScreen(onBack = { goBack() })
             Dest.APPS -> AppsScreen(onBack = { goBack() })
             Dest.SETTINGS ->
                 SettingsScreen(

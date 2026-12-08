@@ -9,6 +9,7 @@
     <uses-permission android:name="android.permission.BLUETOOTH_SCAN" />
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <uses-permission android:name="android.permission.NFC" />
+    <uses-permission android:name="android.permission.CAMERA" />
     <!-- 自测要枚举包列表来验证「隐藏模块包 / root 管理端」是否生效 -->
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
 
@@ -26,5 +27,9 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <!-- 虚拟摄像头端到端验证：Camera2 预览 + 每 3 秒抓一张 JPEG，日志 tag = ProbeCam -->
+        <activity
+            android:name=".CameraProbeActivity"
+            android:exported="true" />
     </application>
 </manifest>

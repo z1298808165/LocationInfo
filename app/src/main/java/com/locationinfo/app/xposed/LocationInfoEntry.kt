@@ -24,12 +24,14 @@ class LocationInfoEntry : XposedModule() {
 
   override fun onModuleLoaded(param: ModuleLoadedParam) {
     XLog.attach(this)
+    ModuleRef.attach(this)
     processName = param.processName
     XLog.i(TAG, "module loaded in ${param.processName} (systemServer=${param.isSystemServer})")
   }
 
   override fun onPackageLoaded(param: PackageLoadedParam) {
     XLog.attach(this)
+    ModuleRef.attach(this)
     // 注意：`PackageLoadedParam.packageName` 是「本进程里加载的某个包」，多包进程（微信会注入
     // com.miui.contentcatcher 之类）里它可能不是目标应用，拿它去查按应用配置会永远查不到。
     // 目标应用身份统一用进程名推导：com.tencent.mm:appbrand0 → com.tencent.mm。

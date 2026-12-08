@@ -3,6 +3,7 @@ package com.locationinfo.app.xposed
 import com.locationinfo.app.xposed.engine.HookEngine
 import com.locationinfo.app.xposed.engine.HookSurface
 import com.locationinfo.app.xposed.hooks.ble.BleHooks
+import com.locationinfo.app.xposed.hooks.camera.CameraHooks
 import com.locationinfo.app.xposed.hooks.cellular.CellularHooks
 import com.locationinfo.app.xposed.hooks.location.LocationHooks
 import com.locationinfo.app.xposed.hooks.nfc.NfcHooks
@@ -33,6 +34,7 @@ object HookInstaller {
     total += HookEngine.install(ctx, listOf(WifiHooks.plan(ctx), BleHooks.plan(ctx))).installed
     total += HookEngine.installLegacy(ctx, HookSurface.CELLULAR, CellularHooks::install).installed
     total += HookEngine.installLegacy(ctx, HookSurface.NFC, NfcHooks::install).installed
+    total += HookEngine.installLegacy(ctx, HookSurface.CAMERA, CameraHooks::install).installed
     // 定位 / GNSS / 厂商 SDK：LocationHooks 内部再分派到 GnssHooks / VendorLocationHooks，
     // 录制模式会把它们声明的 hook 一并记进 LOCATION Surface。
     total += HookEngine.installLegacy(ctx, HookSurface.LOCATION, LocationHooks::install).installed

@@ -242,6 +242,70 @@ data class NfcConfig(
 )
 
 // ---------------------------------------------------------------------------
+// Camera (virtual camera)
+// ---------------------------------------------------------------------------
+
+/** 素材类型：视频循环播放，图片当作静止画面。 */
+enum class CameraMediaKind(val label: String) {
+  VIDEO("视频"),
+  IMAGE("图片"),
+}
+
+/**
+ * 一段可以注入给目标应用相机画面的素材。
+ *
+ * [fileName] 是导入后落在模块私有目录 `files/camera/` 下的真实文件名，**不是**用户原始路径： 导入时就把文件复制进来了，避免后续用户在 SAF
+ * 里撤销授权导致素材失效。 注入进程通过 [CameraMediaProvider] 拿到这个文件的 `ParcelFileDescriptor`（目标应用读不到模块私有目录）。
+ */
+@Serializable
+data class CameraMedia(
+    val id: String = "",
+    val name: String = "未命名素材",
+    val fileName: String = "",
+    val kind: CameraMediaKind = CameraMediaKind.VIDEO,
+    /** 顺时针旋转角度，取值 [0, 90, 180, 270]，由渲染器在 GL 里做（不改原始文件）。 */
+    val rotation: Int = 0,
+    val mirror: Boolean = false,
+    val loop: Boolean = true,
+    val width: Int = 0,
+    val height: Int = 0,
+    val durationMs: Long = 0L,
+    val sizeBytes: Long = 0L,
+) {
+  /** 界面上的一行摘要，例如 `视频 · 1920×1080 · 00:12`。 */
+  fun summary(): String {
+    val size = if (width > 0 && height > 0) " · ${width}×${height}" else ""
+    val time =
+        if (kind == CameraMediaKind.VIDEO && durationMs > 0) {
+          " · %d:%02d".format(durationMs / 60000, (durationMs % 60000) / 1000)
+        } else {
+          ""
+        }
+    return "${kind.label}$size$time"
+  }
+}
+
+/**
+ * 虚拟摄像头配置。
+ *
+ * 与其它能力一致：`enabled` 是全局开关，按应用可以在 [AppOverride.camera] 里单独覆盖， 素材可以在 [AppOverride.cameraMediaId]
+ * 里按应用指定。
+ */
+@Serializable
+data class CameraConfig(
+    val enabled: Boolean = false,
+    val mediaId: String = "",
+    val media: List<CameraMedia> = emptyList(),
+    /** 拍照时把 JPEG 换成当前素材画面（关闭时拍出来的是真实摄像头画面）。 */
+    val fakePhoto: Boolean = true,
+    /** 素材自带音轨是否静音（默认静音：目标应用可能自己在录音，混在一起会很奇怪）。 */
+    val muteAudio: Boolean = true,
+) {
+  fun selected(id: String = mediaId): CameraMedia? =
+      media.firstOrNull { it.id == id } ?: media.firstOrNull()
+}
+
+// ---------------------------------------------------------------------------
 // Route / path simulation
 // ---------------------------------------------------------------------------
 
@@ -308,6 +372,7 @@ enum class SimFeature(val label: String) {
   WIFI("Wi-Fi"),
   BLE("蓝牙"),
   NFC("NFC"),
+  CAMERA("摄像头"),
 }
 
 @Serializable
@@ -320,6 +385,7 @@ data class AppOverride(
     val wifi: Boolean? = null,
     val ble: Boolean? = null,
     val nfc: Boolean? = null,
+    val camera: Boolean? = null,
     // 按应用的详细配置：指定这个应用用哪个位置 / 哪个模板；null = 跟随全局
     val latitude: Double? = null,
     val longitude: Double? = null,
@@ -327,6 +393,8 @@ data class AppOverride(
     val cellularProfileId: String? = null,
     val bleProfileId: String? = null,
     val nfcProfileId: String? = null,
+    /** 该应用使用的摄像头素材；null = 跟随全局 */
+    val cameraMediaId: String? = null,
 ) {
   fun hasPoint(): Boolean = latitude != null && longitude != null
 
@@ -337,6 +405,7 @@ data class AppOverride(
         SimFeature.WIFI -> wifi
         SimFeature.BLE -> ble
         SimFeature.NFC -> nfc
+        SimFeature.CAMERA -> camera
       }
 
   fun withFeature(feature: SimFeature, value: Boolean?): AppOverride =
@@ -346,6 +415,7 @@ data class AppOverride(
         SimFeature.WIFI -> copy(wifi = value)
         SimFeature.BLE -> copy(ble = value)
         SimFeature.NFC -> copy(nfc = value)
+        SimFeature.CAMERA -> copy(camera = value)
       }
 }
 
@@ -445,6 +515,7 @@ data class AppConfig(
     val bleProfiles: List<BleProfile> = emptyList(),
     val nfc: NfcConfig = NfcConfig(),
     val nfcProfiles: List<NfcProfile> = emptyList(),
+    val camera: CameraConfig = CameraConfig(),
     val scope: AppScopeConfig = AppScopeConfig(),
     val favorites: List<FavoriteLocation> = emptyList(),
     val savedRoutes: List<RoutePlan> = emptyList(),
@@ -476,6 +547,12 @@ data class AppConfig(
     return nfcProfiles.firstOrNull { it.id == id } ?: nfcProfiles.firstOrNull()
   }
 
+  /** 该应用（未指定则全局）使用的摄像头素材。 */
+  fun activeCameraMedia(pkg: String? = null): CameraMedia? {
+    val id = pkg?.let { overrideFor(it)?.cameraMediaId } ?: camera.mediaId
+    return camera.selected(id ?: "")
+  }
+
   fun overrideFor(pkg: String): AppOverride? = scope.overrides[pkg]
 
   fun isTargetApp(pkg: String): Boolean {
@@ -500,6 +577,7 @@ data class AppConfig(
       SimFeature.WIFI -> wifi.enabled
       SimFeature.BLE -> ble.enabled
       SimFeature.NFC -> nfc.enabled
+      SimFeature.CAMERA -> camera.enabled
     }
   }
 
@@ -511,6 +589,7 @@ data class AppConfig(
         SimFeature.WIFI -> wifi.enabled
         SimFeature.BLE -> ble.enabled
         SimFeature.NFC -> nfc.enabled
+        SimFeature.CAMERA -> camera.enabled
       }
 }
 

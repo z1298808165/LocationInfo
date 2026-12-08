@@ -141,4 +141,44 @@ object RemoteBridge {
 
   /** 服务是否可用（用于在界面上提示「可以同步到 LSPosed」）。 */
   fun canSyncScope(): Boolean = service != null
+
+  /** 是否可以写远程文件（虚拟摄像头素材走这条通道）。 */
+  fun canPushRemoteFiles(): Boolean = service != null
+
+  /**
+   * 把素材文件写进 LSPosed 的「远程文件」目录（`XposedService.openRemoteFile`）。
+   *
+   * 为什么不用导出的 `ContentProvider` 传素材：provider 是跨进程通用通道，但**部分应用解析不到**它 （真机/模拟器上都出现过
+   * `FileNotFoundException: No content provider`，系统相机、部分加固应用）， 表现为预览一片黑；而且导出组件本身就是可以被第三方探测的攻击面。
+   * LSPosed 的远程文件目录只有「本模块 + LSPosed」能读（SELinux 保护），注入进程用 `XposedInterface.openRemoteFile(name)`
+   * 打开，任何目标应用都读到，与被注入的应用是谁无关。
+   *
+   * 返回 false 表示当前没有服务连接或写入失败（调用方会继续用 provider 兜底）。
+   */
+  fun pushRemoteFile(name: String, file: java.io.File): Boolean {
+    val service = service ?: return false
+    if (!file.isFile) return false
+    return runCatching {
+          service.openRemoteFile(name)?.use { descriptor ->
+            java.io.FileOutputStream(descriptor.fileDescriptor).use { output ->
+              file.inputStream().use { input -> input.copyTo(output) }
+            }
+          } ?: return false
+          true
+        }
+        .getOrElse {
+          AppLog.add("LSPosed", "写远程文件失败（$name）: ${it.javaClass.simpleName}")
+          false
+        }
+  }
+
+  /** 删除一个远程文件（素材被删除时调用，避免旧素材一直占着 LSPosed 的目录）。 */
+  fun deleteRemoteFile(name: String): Boolean {
+    val service = service ?: return false
+    return runCatching { service.deleteRemoteFile(name) }.getOrDefault(false)
+  }
+
+  /** 远程文件目录里现有文件名（排查「素材没同步过去」时用）。 */
+  fun listRemoteFiles(): List<String> =
+      runCatching { service?.listRemoteFiles()?.toList() ?: emptyList() }.getOrDefault(emptyList())
 }

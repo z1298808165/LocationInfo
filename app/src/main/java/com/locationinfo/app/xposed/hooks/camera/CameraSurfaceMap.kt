@@ -1,0 +1,350 @@
+package com.locationinfo.app.xposed.hooks.camera
+
+import android.content.Context
+import android.graphics.SurfaceTexture
+import android.view.Surface
+import com.locationinfo.app.core.model.CameraMedia
+import com.locationinfo.app.core.model.SimFeature
+import com.locationinfo.app.xposed.ModuleState
+import com.locationinfo.app.xposed.util.XLog
+
+/**
+ * 注入进程里所有「相机 Surface」的登记处。
+ *
+ * 核心思路（与上游 CamSwap 一致，实现自己写）：**不代理 `CameraDevice`，只换 Surface**。
+ * 1. 应用交给相机的每一个预览 Surface，我们交给相机一个同尺寸的「假 Surface」；
+ * 2. 假 Surface 的帧由 [CameraGlRenderer.attachDrain] 持续读掉（否则相机 HAL 会在 dequeueBuffer 上阻塞，预览直接卡死）；
+ * 3. 应用真正的 Surface 由 [CameraFeed] 用 GL 直接画上我们的素材画面。
+ *
+ * `ImageReader`（JPEG / YUV）的 Surface **不替换**：拍照要靠真实相机走完采集流程，只是最后把 JPEG 字节换掉 （见 [Camera2Hooks]）。
+ */
+internal object CameraSurfaceMap {
+
+  private const val TAG = "CamSurface"
+
+  /** 假预览面的默认尺寸：绝大多数设备都支持 1280×720 的预览流。 */
+  const val PREVIEW_WIDTH = 1280
+  const val PREVIEW_HEIGHT = 720
+
+  /** 预览链路启动重试次数与间隔（Surface 缓冲区尺寸设置晚于会话创建时用得上）。 */
+  private const val MAX_START_ATTEMPTS = 6
+  private const val START_RETRY_DELAY_MS = 250L
+
+  private val retryHandler = android.os.Handler(android.os.Looper.getMainLooper())
+
+  private class Entry(
+      val original: Surface,
+      /** true = Camera1 的预览输出面（没有假目标）；false = Camera2 的预览面（有假目标） */
+      val fromCamera1: Boolean = false,
+      var dummySurface: Surface? = null,
+      var dummyTexture: SurfaceTexture? = null,
+      var feed: CameraFeed? = null,
+      var mediaId: String = "",
+  )
+
+  /** ImageReader 的 Surface 只登记元信息，不替换。 */
+  internal class ReaderInfo(val format: Int, val width: Int, val height: Int)
+
+  private val entries = ArrayList<Entry>(8)
+  private val readers = ArrayList<Pair<Surface, ReaderInfo>>(4)
+
+  private var camera1SurfaceTexture: SurfaceTexture? = null
+  private var camera1TextureSurface: Surface? = null
+
+  @Synchronized
+  fun isEnabled(): Boolean =
+      runCatching { ModuleState.featureEnabled(SimFeature.CAMERA) }.getOrDefault(false)
+
+  /**
+   * 当前进程该用哪个素材：**必须先过能力开关**。
+   *
+   * 这里踩过一次很严重的坑：只判断「有没有素材」会让 Camera2 在开关关闭时照样接管相机 （`dummyFor` 不经过
+   * `shouldHijack`），结果是用户把「启用摄像头模拟」关掉、相机仍然黑屏/被替换 —— 表现为「模块装了就再也用不了相机」。所有取素材的入口都必须走这个函数。
+   */
+  private fun activeMedia(): CameraMedia? {
+    if (!isEnabled()) return null
+    return runCatching { ModuleState.config.activeCameraMedia(ModuleState.packageName) }.getOrNull()
+  }
+
+  /**
+   * 本次相机设备是否已经「放弃接管」。
+   *
+   * 触发条件：我们改写会话后 HAL 拒绝了配置（MIUI 相机实测会走 onCameraException -> onCameraOpenedFail，应用直接判定相机打不开）。 置位后本次
+   * CameraDevice.close() 之前一律放行真实相机 —— 宁可这次没替换，也不能让应用用不了相机。
+   */
+  @Volatile private var bypassed = false
+
+  /** 能力开关 + 至少一个可用素材 + 本次会话没被放弃时才接管（否则一律放行真实相机）。 */
+  @Synchronized fun shouldHijack(): Boolean = !bypassed && isEnabled() && activeMedia() != null
+
+  /** 会话配置失败时调用：清掉已建立的假 Surface，并让本次相机设备不再接管。 */
+  @Synchronized
+  fun bypassCurrentDevice(reason: String) {
+    XLog.w(TAG, "会话配置失败，本次不再接管相机（），回退真实相机")
+    bypassed = true
+    for (entry in entries.toList()) stopEntry(entry)
+    entries.clear()
+  }
+
+  // ------------------------------------------------------------------
+  // ImageReader 登记（拍照 / YUV 流）
+  // ------------------------------------------------------------------
+
+  @Synchronized
+  fun trackReader(surface: Surface?, format: Int, width: Int, height: Int) {
+    if (surface == null) return
+    readers.removeAll { it.first === surface }
+    readers.add(surface to ReaderInfo(format, width, height))
+    XLog.d(TAG, "登记 ImageReader：format=$format size=${width}x$height")
+  }
+
+  @Synchronized
+  fun readerInfo(surface: Surface?): ReaderInfo? {
+    if (surface == null) return null
+    return readers.firstOrNull { it.first === surface }?.second
+  }
+
+  @Synchronized fun isReaderSurface(surface: Surface?): Boolean = readerInfo(surface) != null
+
+  // ------------------------------------------------------------------
+  // Camera2：预览面替换 + 喂帧
+  // ------------------------------------------------------------------
+
+  /**
+   * 给应用的预览 Surface 造一个假目标；同一个原 Surface 复用同一个假目标。
+   *
+   * 返回 null 表示「这次不接管」（调用方必须原样放行）。
+   */
+  @Synchronized
+  fun dummyFor(context: Context, original: Surface?, width: Int, height: Int): Surface? {
+    if (!shouldHijack()) return null
+    if (original == null || !original.isValid) return null
+    val media = activeMedia() ?: return null
+    val existing = entries.firstOrNull { it.original === original }
+    if (existing != null) {
+      // 素材换了就重启播放链路，否则应用会一直看到上一段素材
+      if (existing.mediaId != media.id) startFeed(context, existing, media)
+      return existing.dummySurface
+    }
+    val entry = Entry(original)
+    entries.add(entry)
+    val created = createDummy(entry, width, height)
+    if (!created) {
+      entries.remove(entry)
+      return null
+    }
+    entry.mediaId = media.id
+    startFeed(context, entry, media)
+    return entry.dummySurface
+  }
+
+  /**
+   * 从一组候选输出面里挑**一个**接管（其余保持真实）。
+   *
+   * 为什么要限量：真机 MIUI 相机一次会话有 **8 个输出**（预览 / 快速预览 / JPEG×2 / YUV 调优流 …）。 全量替换等于给每个输出面都起一条渲染链路（8 个 GL
+   * 线程 + 视频时 8 个 MediaPlayer）， 既把相机拖慢，也大幅提高 HAL 拒绝会话的概率。预览替换只需要接管**取景那一个输出**。
+   */
+  @Synchronized
+  fun hijackOne(context: Context, candidates: List<Surface>): Surface? {
+    if (!shouldHijack()) return null
+    for (surface in candidates) {
+      if (!surface.isValid) continue
+      if (isReaderSurface(surface) || isDummy(surface)) continue
+      val dummy = dummyFor(context, surface, PREVIEW_WIDTH, PREVIEW_HEIGHT) ?: continue
+      return dummy
+    }
+    return null
+  }
+
+  /**
+   * 已经接管过的原 Surface → 它的假 Surface（**不新建**）。
+   *
+   * `addTarget` 用这个查表：只有「会话里被我们换掉的那个输出」才改成假 Surface， 其余输出（录像 / 其它
+   * ImageReader）保持应用原本的目标，避免「请求目标不在会话里」被 HAL 拒绝。
+   */
+  @Synchronized
+  fun existingDummyFor(original: Surface?): Surface? {
+    if (original == null || !shouldHijack()) return null
+    return entries.firstOrNull { it.original === original }?.dummySurface
+  }
+
+  /** 假目标 → 原 Surface（重写会话输出时用来回填映射）。 */
+  @Synchronized
+  fun originalOf(dummy: Surface?): Surface? {
+    if (dummy == null) return null
+    return entries.firstOrNull { it.dummySurface === dummy }?.original
+  }
+
+  @Synchronized
+  fun isDummy(dummy: Surface?): Boolean {
+    if (dummy == null) return false
+    return entries.any { it.dummySurface === dummy }
+  }
+
+  /** 确保这条原 Surface 上有一条活着的播放链路（会话配置成功后调用）。 */
+  @Synchronized
+  fun ensureFeed(context: Context, original: Surface?) {
+    if (original == null) return
+    val media = activeMedia() ?: return
+    val entry = entries.firstOrNull { it.original === original } ?: return
+    if (entry.feed == null || entry.mediaId != media.id) startFeed(context, entry, media)
+  }
+
+  @Synchronized
+  fun releaseSurface(original: Surface?) {
+    if (original == null) return
+    val entry = entries.firstOrNull { it.original === original } ?: return
+    stopEntry(entry)
+    entries.remove(entry)
+  }
+
+  private fun createDummy(entry: Entry, width: Int, height: Int): Boolean {
+    val safeWidth = if (width > 0) width else PREVIEW_WIDTH
+    val safeHeight = if (height > 0) height else PREVIEW_HEIGHT
+    return runCatching {
+          val texture = SurfaceTexture(false)
+          texture.setDefaultBufferSize(safeWidth, safeHeight)
+          val surface = Surface(texture)
+          entry.dummyTexture = texture
+          entry.dummySurface = surface
+          true
+        }
+        .getOrElse {
+          XLog.w(TAG, "创建假预览 Surface 失败", it)
+          false
+        }
+  }
+
+  /**
+   * 起一条播放链路；失败时按 [MAX_START_ATTEMPTS] 次重试。
+   *
+   * 为什么需要重试：应用通常在「会话创建」那一刻才刚把 Surface 的缓冲区尺寸设好，过早 `eglCreateWindowSurface` 会拿到宽高为 0 的表面而失败（真机日志里是
+   * `eglError=0x3003`）。 假 Surface 一旦建好就**不再重建**（HAL 已经在往里写，换掉会让相机流水线断）， 换的只是「往应用 Surface 画谁」的那条链路。
+   */
+  private fun startFeed(context: Context, entry: Entry, media: CameraMedia, attempt: Int = 0) {
+    if (entry.dummySurface == null && !createDummy(entry, PREVIEW_WIDTH, PREVIEW_HEIGHT)) return
+    entry.feed?.let { old -> runCatching { old.stop() } }
+    entry.feed = null
+    val feed = CameraFeed(context, media, entry.original, "c2")
+    if (feed.start()) {
+      entry.feed = feed
+      entry.mediaId = media.id
+      entry.dummyTexture?.let { feed.drain(it) }
+      XLog.i(TAG, "预览已替换为素材：${media.name}")
+      return
+    }
+    feed.stop()
+    if (attempt < MAX_START_ATTEMPTS) {
+      retryHandler.postDelayed(
+          {
+            synchronized(this) {
+              val current = entries.firstOrNull { it.original === entry.original }
+              // 期间应用可能已经关了相机 / 换了 Surface，那就别再起
+              if (current != null && current.feed == null)
+                  startFeed(context, current, media, attempt + 1)
+            }
+          },
+          START_RETRY_DELAY_MS,
+      )
+      XLog.d(TAG, "预览链路第 ${attempt + 1} 次启动失败，${START_RETRY_DELAY_MS}ms 后重试")
+    } else {
+      XLog.w(TAG, "预览链路启动失败：${media.name}（保持黑画面，不打断目标应用）")
+    }
+  }
+
+  private fun stopEntry(entry: Entry) {
+    runCatching { entry.feed?.stop() }
+    entry.feed = null
+    entry.dummyTexture?.let { runCatching { it.release() } }
+    entry.dummyTexture = null
+    entry.dummySurface?.let { runCatching { it.release() } }
+    entry.dummySurface = null
+  }
+
+  // ------------------------------------------------------------------
+  // Camera1：预览 TEXTURE / SurfaceHolder
+  // ------------------------------------------------------------------
+
+  /** Camera1 的素材画面输出面（`new Surface(appTexture)` / `holder.surface`）。 */
+  @Synchronized
+  fun startCamera1(context: Context, output: Surface?, width: Int, height: Int): CameraFeed? {
+    if (!shouldHijack()) return null
+    val media = activeMedia() ?: return null
+    if (output == null || !output.isValid) return null
+    val old = entries.firstOrNull { it.original === output }
+    if (old != null) {
+      if (old.feed != null && old.mediaId == media.id) return old.feed
+      runCatching { old.feed?.stop() }
+      entries.remove(old)
+    }
+    val entry = Entry(output, fromCamera1 = true)
+    val feed = CameraFeed(context, media, output, "c1")
+    if (!feed.start()) {
+      feed.stop()
+      XLog.w(TAG, "Camera1 预览链路启动失败：${media.name}")
+      return null
+    }
+    entry.feed = feed
+    entry.mediaId = media.id
+    entries.add(entry)
+    XLog.i(TAG, "Camera1 预览已替换为素材：${media.name}")
+    return feed
+  }
+
+  /**
+   * Camera1 的「假预览」纹理：交给相机 HAL 去写，帧由 [CameraFeed] 的渲染器读掉。
+   *
+   * Camera1 没有会话概念，`setPreviewTexture` 是唯一的接管点，所以这里返回一个新的 `SurfaceTexture`，调用方把它传给原方法即可（原方法的
+   * `SurfaceTexture` 参数被替换）。
+   */
+  @Synchronized
+  fun camera1HijackTexture(width: Int, height: Int): SurfaceTexture? {
+    camera1SurfaceTexture?.let { runCatching { it.release() } }
+    camera1TextureSurface?.let { runCatching { it.release() } }
+    camera1SurfaceTexture = null
+    camera1TextureSurface = null
+    return runCatching {
+          val texture = SurfaceTexture(false)
+          texture.setDefaultBufferSize(
+              if (width > 0) width else PREVIEW_WIDTH,
+              if (height > 0) height else PREVIEW_HEIGHT,
+          )
+          camera1SurfaceTexture = texture
+          camera1TextureSurface = Surface(texture)
+          texture
+        }
+        .getOrElse {
+          XLog.w(TAG, "Camera1 假纹理创建失败", it)
+          null
+        }
+  }
+
+  /** 让 Camera1 的假纹理也被持续读掉（否则 HAL 会堵在 dequeueBuffer）。 */
+  fun camera1DrainInto(feed: CameraFeed?) {
+    val texture = camera1SurfaceTexture ?: return
+    feed?.drain(texture)
+  }
+
+  @Synchronized
+  fun stopCamera1() {
+    camera1SurfaceTexture?.let { runCatching { it.release() } }
+    camera1SurfaceTexture = null
+    camera1TextureSurface?.let { runCatching { it.release() } }
+    camera1TextureSurface = null
+    for (entry in entries.filter { it.fromCamera1 }) {
+      runCatching { entry.feed?.stop() }
+      entries.remove(entry)
+    }
+  }
+
+  /** 释放一切（相机 release / 配置变化 / 进程退出前调用）。 */
+  @Synchronized
+  fun stopAll() {
+    bypassed = false
+    for (entry in entries.toList()) stopEntry(entry)
+    entries.clear()
+    stopCamera1()
+    readers.clear()
+    XLog.d(TAG, "已释放全部相机 Surface")
+  }
+}

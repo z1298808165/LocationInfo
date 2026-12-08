@@ -17,6 +17,9 @@ enum class HookSurface(val id: String, val feature: SimFeature?) {
   NFC("nfc", SimFeature.NFC),
   VENDOR("vendor", SimFeature.LOCATION),
 
+  /** 虚拟摄像头：接管 `Camera` / `camera2` 的预览与拍照输出。 */
+  CAMERA("camera", SimFeature.CAMERA),
+
   /** 环境隐藏：不产出模拟数据，只清洗「被 hook / 被注入」的证据（见 StealthHooks）。 */
   STEALTH("stealth", null),
 }

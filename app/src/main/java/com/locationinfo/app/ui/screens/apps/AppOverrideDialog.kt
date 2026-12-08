@@ -10,14 +10,18 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.dp
 import com.locationinfo.app.core.model.AppConfig
 import com.locationinfo.app.core.model.AppOverride
@@ -51,6 +55,9 @@ internal fun AppOverrideDialog(
 ) {
   val override = config.scope.overrides[packageName]
   val rowMargin = PaddingValues(horizontal = 4.dp, vertical = 6.dp)
+  // 哪一项能力刚被用户打开：它自己的二级设置项要自动滚进视野（否则会被弹窗滚动区裁掉，
+  // 表现为「打开了开关却看不到素材/模板选择，只能看到跟随全局」，见 docs/CONTRACTS.md 的弹窗约定）
+  var revealFeature by remember { mutableStateOf<SimFeature?>(null) }
 
   fun setOverride(transform: (AppOverride) -> AppOverride) {
     AppStore.update { current ->
@@ -73,10 +80,20 @@ internal fun AppOverrideDialog(
       // 内容超过一屏时在弹窗内部滚动，避免底部按钮压在系统导航区上
       val scrollState = rememberScrollState()
 
-      Column(Modifier.fillMaxWidth().heightIn(max = 460.dp).verticalScroll(scrollState)) {
+      // 高度按屏幕给：写死 460dp 时「摄像头」这一项（最后一行 + 它自己的素材选择）正好被裁在可视区外，
+      // 打开开关后看不到任何二级选项。取值夹在 360~560dp，矮屏上仍然整体可滚。
+      val screenHeight = LocalConfiguration.current.screenHeightDp.dp
+      val listMaxHeight = (screenHeight * 0.62f).coerceIn(360.dp, 560.dp)
+      Column(Modifier.fillMaxWidth().heightIn(max = listMaxHeight).verticalScroll(scrollState)) {
         SimFeature.entries.forEachIndexed { index, feature ->
           val value = override?.feature(feature)
           val effective = value ?: config.globalFeatureEnabled(feature)
+          // 这一行自己展开的二级设置项要能被滚进视野：弹窗内容限高 460dp，
+          // 最后一项（摄像头）的二级项正好落在可视区边界外，不滚过去就等于「没有这个选项」
+          val revealRequester = remember(feature) { BringIntoViewRequester() }
+          LaunchedEffect(revealFeature, effective) {
+            if (effective && revealFeature == feature) revealRequester.bringIntoView()
+          }
 
           SwitchPreference(
               title = feature.label,
@@ -88,7 +105,10 @@ internal fun AppOverrideDialog(
                   },
               checked = effective,
               insideMargin = rowMargin,
-              onCheckedChange = { checked -> setOverride { it.withFeature(feature, checked) } },
+              onCheckedChange = { checked ->
+                setOverride { it.withFeature(feature, checked) }
+                revealFeature = if (checked) feature else null
+              },
               bottomAction =
                   if (value != null) {
                     {
@@ -108,103 +128,130 @@ internal fun AppOverrideDialog(
 
           // 开关打开后，紧跟着显示它自己的设置项（二级）
           if (effective) {
-            when (feature) {
-              SimFeature.LOCATION -> {
-                SubPicker(
-                    title = "定位点",
-                    current =
-                        if (override?.hasPoint() == true) {
-                          "%.5f, %.5f".format(override.latitude, override.longitude)
-                        } else {
-                          "跟随全局"
-                        },
-                    options =
-                        listOf(
-                            "跟随全局（${"%.4f".format(config.location.latitude)}, " +
-                                "${"%.4f".format(config.location.longitude)}）" to null
-                        ) +
-                            config.favorites.map {
-                              "${it.name}（${"%.4f".format(it.latitude)}, " +
-                                  "${"%.4f".format(it.longitude)}）" to it.id
-                            },
-                    selected = if (override?.hasPoint() == true) "custom" else null,
-                    rowMargin = rowMargin,
-                    onPick = { id ->
-                      val favorite = config.favorites.firstOrNull { it.id == id }
-                      setOverride {
-                        if (favorite == null) it.copy(latitude = null, longitude = null)
-                        else it.copy(latitude = favorite.latitude, longitude = favorite.longitude)
-                      }
-                    },
-                )
-                SubPicker(
-                    title = "坐标系",
-                    current = override?.coordinateSystem?.label ?: "跟随全局",
-                    options =
-                        listOf("跟随全局（${config.location.coordinateSystem.label}）" to null) +
-                            CoordSysOption.entries.map { it.label to it.name },
-                    selected = override?.coordinateSystem?.name,
-                    rowMargin = rowMargin,
-                    onPick = { name ->
-                      setOverride {
-                        it.copy(coordinateSystem = name?.let { n -> CoordSysOption.valueOf(n) })
-                      }
-                    },
-                )
+            Column(Modifier.bringIntoViewRequester(revealRequester)) {
+              when (feature) {
+                SimFeature.LOCATION -> {
+                  SubPicker(
+                      title = "定位点",
+                      current =
+                          if (override?.hasPoint() == true) {
+                            "%.5f, %.5f".format(override.latitude, override.longitude)
+                          } else {
+                            "跟随全局"
+                          },
+                      options =
+                          listOf(
+                              "跟随全局（${"%.4f".format(config.location.latitude)}, " +
+                                  "${"%.4f".format(config.location.longitude)}）" to null
+                          ) +
+                              config.favorites.map {
+                                "${it.name}（${"%.4f".format(it.latitude)}, " +
+                                    "${"%.4f".format(it.longitude)}）" to it.id
+                              },
+                      selected = if (override?.hasPoint() == true) "custom" else null,
+                      rowMargin = rowMargin,
+                      onPick = { id ->
+                        val favorite = config.favorites.firstOrNull { it.id == id }
+                        setOverride {
+                          if (favorite == null) it.copy(latitude = null, longitude = null)
+                          else it.copy(latitude = favorite.latitude, longitude = favorite.longitude)
+                        }
+                      },
+                  )
+                  SubPicker(
+                      title = "坐标系",
+                      current = override?.coordinateSystem?.label ?: "跟随全局",
+                      options =
+                          listOf("跟随全局（${config.location.coordinateSystem.label}）" to null) +
+                              CoordSysOption.entries.map { it.label to it.name },
+                      selected = override?.coordinateSystem?.name,
+                      rowMargin = rowMargin,
+                      onPick = { name ->
+                        setOverride {
+                          it.copy(coordinateSystem = name?.let { n -> CoordSysOption.valueOf(n) })
+                        }
+                      },
+                  )
+                }
+
+                SimFeature.CELLULAR ->
+                    SubPicker(
+                        title = "基站模板",
+                        current =
+                            config.cellularProfiles
+                                .firstOrNull { it.id == override?.cellularProfileId }
+                                ?.name ?: "跟随全局",
+                        options =
+                            listOf("跟随全局" to null) +
+                                config.cellularProfiles.map { it.name to it.id },
+                        selected = override?.cellularProfileId,
+                        rowMargin = rowMargin,
+                        onPick = { id -> setOverride { it.copy(cellularProfileId = id) } },
+                    )
+
+                SimFeature.WIFI ->
+                    SubPicker(
+                        title = "Wi-Fi 场景",
+                        current =
+                            config.wifiProfiles
+                                .firstOrNull { it.id == override?.wifiProfileId }
+                                ?.name ?: "跟随全局",
+                        options =
+                            listOf("跟随全局" to null) + config.wifiProfiles.map { it.name to it.id },
+                        selected = override?.wifiProfileId,
+                        rowMargin = rowMargin,
+                        onPick = { id -> setOverride { it.copy(wifiProfileId = id) } },
+                    )
+
+                SimFeature.BLE ->
+                    SubPicker(
+                        title = "蓝牙场景",
+                        current =
+                            config.bleProfiles.firstOrNull { it.id == override?.bleProfileId }?.name
+                                ?: "跟随全局",
+                        options =
+                            listOf("跟随全局" to null) + config.bleProfiles.map { it.name to it.id },
+                        selected = override?.bleProfileId,
+                        rowMargin = rowMargin,
+                        onPick = { id -> setOverride { it.copy(bleProfileId = id) } },
+                    )
+
+                SimFeature.NFC ->
+                    SubPicker(
+                        title = "NFC 标签",
+                        current =
+                            config.nfcProfiles.firstOrNull { it.id == override?.nfcProfileId }?.name
+                                ?: "跟随全局",
+                        options =
+                            listOf("跟随全局" to null) + config.nfcProfiles.map { it.name to it.id },
+                        selected = override?.nfcProfileId,
+                        rowMargin = rowMargin,
+                        onPick = { id -> setOverride { it.copy(nfcProfileId = id) } },
+                    )
+
+                SimFeature.CAMERA ->
+                    if (config.camera.media.isEmpty()) {
+                      // 没有素材时给一句明确的话，而不是只显示「跟随全局」让用户以为没得选
+                      BasicComponent(
+                          title = "还没有素材",
+                          summary = "先在「虚拟摄像头」页导入视频或图片，这里才能按应用指定",
+                          insideMargin = rowMargin,
+                      )
+                    } else {
+                      SubPicker(
+                          title = "摄像头素材",
+                          current =
+                              config.camera.media
+                                  .firstOrNull { it.id == override?.cameraMediaId }
+                                  ?.name ?: "跟随全局",
+                          options =
+                              listOf("跟随全局" to null) + config.camera.media.map { it.name to it.id },
+                          selected = override?.cameraMediaId,
+                          rowMargin = rowMargin,
+                          onPick = { id -> setOverride { it.copy(cameraMediaId = id) } },
+                      )
+                    }
               }
-
-              SimFeature.CELLULAR ->
-                  SubPicker(
-                      title = "基站模板",
-                      current =
-                          config.cellularProfiles
-                              .firstOrNull { it.id == override?.cellularProfileId }
-                              ?.name ?: "跟随全局",
-                      options =
-                          listOf("跟随全局" to null) + config.cellularProfiles.map { it.name to it.id },
-                      selected = override?.cellularProfileId,
-                      rowMargin = rowMargin,
-                      onPick = { id -> setOverride { it.copy(cellularProfileId = id) } },
-                  )
-
-              SimFeature.WIFI ->
-                  SubPicker(
-                      title = "Wi-Fi 场景",
-                      current =
-                          config.wifiProfiles.firstOrNull { it.id == override?.wifiProfileId }?.name
-                              ?: "跟随全局",
-                      options =
-                          listOf("跟随全局" to null) + config.wifiProfiles.map { it.name to it.id },
-                      selected = override?.wifiProfileId,
-                      rowMargin = rowMargin,
-                      onPick = { id -> setOverride { it.copy(wifiProfileId = id) } },
-                  )
-
-              SimFeature.BLE ->
-                  SubPicker(
-                      title = "蓝牙场景",
-                      current =
-                          config.bleProfiles.firstOrNull { it.id == override?.bleProfileId }?.name
-                              ?: "跟随全局",
-                      options =
-                          listOf("跟随全局" to null) + config.bleProfiles.map { it.name to it.id },
-                      selected = override?.bleProfileId,
-                      rowMargin = rowMargin,
-                      onPick = { id -> setOverride { it.copy(bleProfileId = id) } },
-                  )
-
-              SimFeature.NFC ->
-                  SubPicker(
-                      title = "NFC 标签",
-                      current =
-                          config.nfcProfiles.firstOrNull { it.id == override?.nfcProfileId }?.name
-                              ?: "跟随全局",
-                      options =
-                          listOf("跟随全局" to null) + config.nfcProfiles.map { it.name to it.id },
-                      selected = override?.nfcProfileId,
-                      rowMargin = rowMargin,
-                      onPick = { id -> setOverride { it.copy(nfcProfileId = id) } },
-                  )
             }
           }
 
@@ -226,6 +273,7 @@ internal fun AppOverrideDialog(
                         wifi = null,
                         ble = null,
                         nfc = null,
+                        camera = null,
                         latitude = null,
                         longitude = null,
                         coordinateSystem = null,
@@ -233,6 +281,7 @@ internal fun AppOverrideDialog(
                         cellularProfileId = null,
                         bleProfileId = null,
                         nfcProfileId = null,
+                        cameraMediaId = null,
                     )
                 current.copy(
                     scope =
@@ -279,6 +328,9 @@ private fun SubPicker(
     onPick: (String?) -> Unit,
 ) {
   var expanded by remember { mutableStateOf(false) }
+  // 展开的候选项同样要滚进视野：候选列表可能很长（素材 / 模板），底部展开时会被裁掉
+  val requester = remember { BringIntoViewRequester() }
+  LaunchedEffect(expanded) { if (expanded) requester.bringIntoView() }
   ArrowPreference(
       title = title,
       summary = current,
@@ -286,22 +338,24 @@ private fun SubPicker(
       onClick = { expanded = !expanded },
   )
   if (expanded) {
-    options.forEach { (label, value) ->
-      BasicComponent(
-          title = label,
-          titleColor =
-              BasicComponentColors(
-                  color =
-                      if (value == selected) MiuixTheme.colorScheme.primary
-                      else MiuixTheme.colorScheme.onSurface,
-                  disabledColor = MiuixTheme.colorScheme.disabledOnSecondaryVariant,
-              ),
-          insideMargin = PaddingValues(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
-          onClick = {
-            onPick(value)
-            expanded = false
-          },
-      )
+    Column(Modifier.bringIntoViewRequester(requester)) {
+      options.forEach { (label, value) ->
+        BasicComponent(
+            title = label,
+            titleColor =
+                BasicComponentColors(
+                    color =
+                        if (value == selected) MiuixTheme.colorScheme.primary
+                        else MiuixTheme.colorScheme.onSurface,
+                    disabledColor = MiuixTheme.colorScheme.disabledOnSecondaryVariant,
+                ),
+            insideMargin = PaddingValues(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+            onClick = {
+              onPick(value)
+              expanded = false
+            },
+        )
+      }
     }
   }
 }

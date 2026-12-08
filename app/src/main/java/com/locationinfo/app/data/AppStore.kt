@@ -25,6 +25,9 @@ object AppStore {
 
   private lateinit var prefs: SharedPreferences
 
+  /** 管理端 Application 上下文（publish 里把摄像头素材同步到 LSPosed 远程文件要用）。 */
+  private var appContext: Context? = null
+
   private val _config = MutableStateFlow(AppConfig())
   val config: StateFlow<AppConfig> = _config.asStateFlow()
 
@@ -40,6 +43,7 @@ object AppStore {
 
   fun init(context: Context) {
     if (initialized) return
+    appContext = context.applicationContext
     prefs = context.applicationContext.getSharedPreferences(LOCAL_PREFS, Context.MODE_PRIVATE)
     val loaded =
         prefs.getString(KEY_CONFIG, null)?.let { raw ->
@@ -83,6 +87,8 @@ object AppStore {
         runCatching { AppJson.encodeToString(AppConfig.serializer(), _config.value) }.getOrNull()
             ?: return
     RemoteBridge.publishConfig(json)
+    // 摄像头素材走 LSPosed 远程文件：配置一发布就顺手补齐（内部有「已存在就跳过」的判断，不会反复搬）
+    appContext?.let { CameraLibrary.syncRemoteAsync(it, _config.value.camera.media) }
   }
 
   fun publishTick(tick: SimTick) {

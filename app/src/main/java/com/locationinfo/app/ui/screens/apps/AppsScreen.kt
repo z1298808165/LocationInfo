@@ -482,4 +482,5 @@ private fun SimFeature.iconRes(): Int =
       SimFeature.WIFI -> R.drawable.ic_wifi
       SimFeature.BLE -> R.drawable.ic_bluetooth
       SimFeature.NFC -> R.drawable.ic_nfc
+      SimFeature.CAMERA -> R.drawable.ic_camera
     }
