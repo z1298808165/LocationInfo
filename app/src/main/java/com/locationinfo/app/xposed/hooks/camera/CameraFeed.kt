@@ -295,7 +295,10 @@ internal class CameraFeed(
     if (media.sizeBytes <= 0L || media.sizeBytes > MAX_IN_MEMORY_BYTES) return null
     synchronized(sharedLock) {
       val cached = sharedBytes
-      if (cached != null && sharedMediaId == media.id) return cached
+      if (cached != null && sharedMediaId == media.id) {
+        XLog.i(TAG, "[$label] 复用已缓存的素材字节：${cached.size / 1024} KB")
+        return cached
+      }
     }
     val descriptor = openSource(context, media) ?: return null
     val bytes =

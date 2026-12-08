@@ -70,6 +70,12 @@ public class CameraProbeActivity extends Activity
   /** `--es config 1`：用 `OutputConfiguration` 重载建会话（覆盖 mSurface / mSurfaces 反射改写那条路径）。 */
   private boolean wantConfig;
 
+  /** `--es dual 1`：会话里放两路预览输出（验证「多路输出共用一份素材字节」那条分支）。 */
+  private boolean wantDual;
+
+  private android.graphics.SurfaceTexture dualTexture;
+  private android.view.Surface dualSurface;
+
   private android.media.MediaRecorder recorder;
   private android.view.Surface recorderSurface;
   private boolean useSurfaceView;
@@ -83,6 +89,7 @@ public class CameraProbeActivity extends Activity
     wantPhoto = "1".equals(getIntent().getStringExtra("photo"));
     wantRecord = "1".equals(getIntent().getStringExtra("record"));
     wantConfig = "1".equals(getIntent().getStringExtra("config"));
+    wantDual = "1".equals(getIntent().getStringExtra("dual"));
     useSurfaceView = "surface".equals(getIntent().getStringExtra("view"));
     Log.i(
         TAG,
@@ -346,6 +353,15 @@ public class CameraProbeActivity extends Activity
       List<android.view.Surface> outputs = new ArrayList<>();
       outputs.add(preview);
 
+      if (wantDual) {
+        // 第二路预览输出：让「多路输出共用一份素材字节」那条分支真正被走到
+        dualTexture = new SurfaceTexture(false);
+        dualTexture.setDefaultBufferSize(1280, 720);
+        dualSurface = new android.view.Surface(dualTexture);
+        outputs.add(dualSurface);
+        Log.i(TAG, "camera2 dual preview output added");
+      }
+
       if (wantPhoto) {
         jpegReader = ImageReader.newInstance(1280, 720, ImageFormat.JPEG, 2);
         jpegReader.setOnImageAvailableListener(this::onJpegAvailable, handler);
@@ -430,6 +446,9 @@ public class CameraProbeActivity extends Activity
     try {
       requestBuilder = device.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW);
       requestBuilder.addTarget(preview);
+      if (dualSurface != null) {
+        requestBuilder.addTarget(dualSurface);
+      }
       if (recorderSurface != null) {
         requestBuilder.addTarget(recorderSurface);
       }
@@ -594,6 +613,14 @@ public class CameraProbeActivity extends Activity
       if (jpegReader != null) {
         jpegReader.close();
         jpegReader = null;
+      }
+      if (dualSurface != null) {
+        dualSurface.release();
+        dualSurface = null;
+      }
+      if (dualTexture != null) {
+        dualTexture.release();
+        dualTexture = null;
       }
       if (camera1 != null) {
         camera1.stopPreview();

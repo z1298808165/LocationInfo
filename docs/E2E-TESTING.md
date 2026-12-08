@@ -77,6 +77,12 @@ adb logcat -s LIProbe:I | Select-String "DETECT"
 | `shellPmListGrep` | **!FOUND(magisk + 本模块)** | clean(lines=0) |
 | `pmGetPackageInfo`（本模块是否可见） | **!visible** | !visible ⚠️ 见下 |
 | `pmInstalledPackages` | **!listed** | absent |
+| `pmGetPackageUid` / `pmGetPackageGids` | （旧版未测） | absent（2026-12-08 补测） |
+| `pmAppEnabled`（`getApplicationEnabledSetting`） | （旧版未测） | absent（框架对未知包抛 `IllegalArgumentException`，与真的没装一致） |
+| `pmResolveActivity` / `pmLaunchIntent` | （旧版未测） | absent（返回 null，不留异常消息） |
+| `pmComponentEnabled`（不计分） | （旧版未测） | `state=0` —— **已知缺口**：框架对未知组件返回 DEFAULT，不抛异常 |
+| `taskNames`（不计分） | （旧版未测） | clean：只有应用自己的线程 + 中性名注入线程 |
+| `fdPaths`（不计分） | （旧版未测） | clean：`/proc/self/fd` 里没有 lspd / magisk 路径 |
 | `maps`（`/proc/self/maps` 里的 so / dex） | **!FOUND** | clean |
 | `mounts` / `shellMounts`（挂载表里的 magisk / 本模块） | clean¹ | clean¹ |
 | `procStatus`（TracerPid） | clean | clean |
@@ -84,17 +90,17 @@ adb logcat -s LIProbe:I | Select-String "DETECT"
 | `debugger` | clean | clean |
 | `buildTags` / `buildType` | **!dev-keys / !userdebug** | clean(release-keys) / clean(user) |
 | `device`（型号 / 硬件） | sdk_gphone64_x86_64 / ranchu | 23013RK75C / mt6895 |
-| **verdict** | **dirty(10)**（旧口径，含 5 项不计分项） | **clean** / `counted=15` |
+| **verdict** | **dirty(10)**（旧口径，含 5 项不计分项） | **clean** / `counted=19` |
 
 > 2026-12-07 起环境隐藏**内置常开、无开关**（本机 77 条 Hook：栈帧 / 路径 / `/proc` / shell / 包列表 / 系统信号，
-> 永不 Hook `Class.forName`）。真机按这套策略跑 `probe`：**`verdict=clean` / `counted=15`** ——
+> 永不 Hook `Class.forName`）。真机按这套策略跑 `probe`：**`verdict=clean` / `counted=19`** ——
 > `pmGetPackageInfo` / `pmGetPackageUid` 都是 `absent`（2026-12-08 起单包查询改成「换成一个不存在的包名，
 > 让 framework 自己抛 `NameNotFoundException`」，因此在吞 hooker 异常的分支上也有效）。`DETECT forName` 为 `absent`：
 > 这类进程里本来就没有 legacy bridge，不 Hook 也不影响判定。
 >
 > 计数口径：`resource` / `suPaths` / `shellWhichSu` / `shellGetpropTags` / `shellGetpropDebuggable` 这 5 项
 > 在**未注入**的普通设备上也恒为 clean（release 设备本来就是 release-keys、无 su、无 XposedBridge.jar），
-> 不具备区分度，只打印、不计入 verdict（`counted=15` 即参与计分的项数）。
+> 不具备区分度，只打印、不计入 verdict（`counted=19` 即参与计分的项数）。
 
 ℹ️ 历史上的 `pmGetPackageInfo=!visible` 是因为**该 LSPosed 分支会吞掉 hooker 抛出的异常**
 （日志里是 `ProtectiveHooker: Exception in hooker`），异常到不了调用方。2026-12-08 已改成「把包名换成
@@ -148,7 +154,7 @@ adb logcat -s LIProbe:I | Select-String "DETECT"
 | NFC Reader Mode | 每 1.2 s 投递模板 Tag | `nfcTag tag=TAG: Tech [android.nfc.tech.Ndef, android.nfc.tech.NfcA]` |
 | 基站 | 服务小区 + 邻区、`mcc=460`、信号强度来自模板 | `cells 2 [CellInfoLte{mRegistered=YES ... mMcc=460 ... rsrp=-80}, CellInfoLte{mRegistered=NO ...}]` |
 | 配置热更新 | 不重启目标进程即可换坐标 | 改配置后同一 `pid` 的 `passive` 从 `31.2304` 变 `39.9087`，日志 `config applied: loc=39.9087,116.3975` |
-| 隐身（同一进程） | `verdict=clean / counted=15` | 20 项全 clean；`pmGetPackageInfo` / `pmGetPackageUid` 均 `absent`（2026-12-08 修：单包查询改成换名让 framework 抛） |
+| 隐身（同一进程） | `verdict=clean / counted=19` | 20 项全 clean；`pmGetPackageInfo` / `pmGetPackageUid` 均 `absent`（2026-12-08 修：单包查询改成换名让 framework 抛） |
 | 酷安（易盾加固） | 连续 3 次启动存活 | 3/3 存活（`pid` 22729 / 23062 / 23280） |
 | QQ | 主进程 + `:MSF` 正常 | 均存活 |
 

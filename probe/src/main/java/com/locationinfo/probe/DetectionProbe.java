@@ -49,6 +49,15 @@ final class DetectionProbe {
     dirty += report(out, "pmGetPackageInfo", packageInfoCheck(context), true);
     dirty += report(out, "pmInstalledPackages", installedPackagesCheck(context), true);
     dirty += report(out, "pmGetPackageUid", packageUidCheck(context), true);
+    dirty += report(out, "pmGetPackageGids", packageGidsCheck(context), true);
+    dirty += report(out, "pmAppEnabled", appEnabledCheck(context), true);
+    dirty += report(out, "pmResolveActivity", resolveActivityCheck(context), true);
+    dirty += report(out, "pmLaunchIntent", launchIntentCheck(context), true);
+    // 已知缺口：框架对未知组件返回 DEFAULT 而不抛异常，包被藏了这条仍会暴露（不计分，只记录）
+    report(out, "pmComponentEnabled", componentEnabledCheck(context), false);
+    // 线程名 / 打开的文件：注入侧「不该留下」的两类痕迹（不计分，只记录实际看到的东西）
+    report(out, "taskNames", taskNamesCheck(), false);
+    report(out, "fdPaths", fdPathsCheck(), false);
     dirty += report(out, "maps", mapsCheck(), true);
     dirty += report(out, "mounts", mountsCheck(), true);
     dirty += report(out, "shellMounts", shellMountCheck(), true);
@@ -67,7 +76,7 @@ final class DetectionProbe {
   }
 
   /** 计入 verdict 的检查项数（informational 项不计）。 */
-  private static final int COUNTED_CHECKS = 15;
+  private static final int COUNTED_CHECKS = 19;
 
   private static int report(Consumer<String> out, String key, String value, boolean counted) {
     out.accept("DETECT " + key + "=" + value);
@@ -216,6 +225,127 @@ final class DetectionProbe {
     } catch (Throwable t) {
       return "ERR:" + t.getClass().getSimpleName();
     }
+  }
+
+  private static String packageGidsCheck(Context context) {
+    try {
+      context.getPackageManager().getPackageGids(MODULE_PKG);
+      return dirty("gids");
+    } catch (Throwable t) {
+      // 这个重载在部分 SDK 上不声明 NameNotFoundException，用类型判断兜住
+      return t instanceof PackageManager.NameNotFoundException
+          ? "absent"
+          : "ERR:" + t.getClass().getSimpleName();
+    }
+  }
+
+  /**
+   * `getApplicationEnabledSetting`：框架对「未知包」抛的是 `IllegalArgumentException`（不是
+   * `NameNotFoundException`），所以 IAE 也算「没这个包」。
+   */
+  private static String appEnabledCheck(Context context) {
+    try {
+      context.getPackageManager().getApplicationEnabledSetting(MODULE_PKG);
+      return dirty("state");
+    } catch (Throwable t) {
+      return (t instanceof PackageManager.NameNotFoundException
+              || t instanceof IllegalArgumentException)
+          ? "absent"
+          : "ERR:" + t.getClass().getSimpleName();
+    }
+  }
+
+  /** `intent.setPackage(模块包名)` 再 resolve —— 检测方最常用的一招，期望 null。 */
+  private static String resolveActivityCheck(Context context) {
+    try {
+      android.content.Intent intent =
+          new android.content.Intent(android.content.Intent.ACTION_MAIN);
+      intent.setPackage(MODULE_PKG);
+      intent.addCategory(android.content.Intent.CATEGORY_LAUNCHER);
+      Object resolved = context.getPackageManager().resolveActivity(intent, 0);
+      return resolved == null ? "absent" : dirty("resolved");
+    } catch (Throwable t) {
+      return "ERR:" + t.getClass().getSimpleName();
+    }
+  }
+
+  private static String launchIntentCheck(Context context) {
+    try {
+      Object intent = context.getPackageManager().getLaunchIntentForPackage(MODULE_PKG);
+      return intent == null ? "absent" : dirty("intent");
+    } catch (Throwable t) {
+      return "ERR:" + t.getClass().getSimpleName();
+    }
+  }
+
+  /** 已知缺口：框架对未知组件返回 DEFAULT（不抛异常），包被藏了这条仍会暴露 —— 只记录不计分。 */
+  private static String componentEnabledCheck(Context context) {
+    try {
+      android.content.ComponentName component =
+          new android.content.ComponentName(MODULE_PKG, MODULE_PKG + ".MainActivity");
+      int state = context.getPackageManager().getComponentEnabledSetting(component);
+      return "state=" + state;
+    } catch (Throwable t) {
+      return "ERR:" + t.getClass().getSimpleName();
+    }
+  }
+
+  /** 注入侧线程名：列出 `/proc/self/task/<tid>/comm`，只有带模块/框架标识的才视为可疑。 */
+  private static String taskNamesCheck() {
+    StringBuilder names = new StringBuilder();
+    boolean suspicious = false;
+    java.io.File dir = new java.io.File("/proc/self/task");
+    String[] tids = dir.list();
+    if (tids == null) return "ERR:list";
+    int shown = 0;
+    for (String tid : tids) {
+      try (BufferedReader reader =
+          new BufferedReader(new java.io.FileReader(new java.io.File(dir, tid + "/comm")))) {
+        String name = reader.readLine();
+        if (name == null) continue;
+        name = name.trim();
+        String lower = name.toLowerCase();
+        boolean bad =
+            lower.contains("locationinfo")
+                || lower.contains("xposed")
+                || lower.contains("lspd")
+                || lower.contains("magisk")
+                || lower.contains("frida");
+        if (bad) suspicious = true;
+        if (bad || shown < 6) {
+          if (names.length() > 0) names.append(',');
+          names.append(bad ? "!" + name : name);
+          shown++;
+        }
+      } catch (Throwable ignored) {
+        // 线程随时可能退出，读不到就算了
+      }
+    }
+    return (suspicious ? dirty("names") : "clean") + "(names=" + names + ")";
+  }
+
+  /** 打开的文件：扫 `/proc/self/fd/*` 的 readlink，找模块 / 框架路径。 */
+  private static String fdPathsCheck() {
+    StringBuilder found = new StringBuilder();
+    java.io.File dir = new java.io.File("/proc/self/fd");
+    String[] fds = dir.list();
+    if (fds == null) return "ERR:list";
+    for (String fd : fds) {
+      try {
+        String path = new java.io.File(dir, fd).getCanonicalPath();
+        if (path == null) continue;
+        String lower = path.toLowerCase();
+        if (lower.contains("lspd")
+            || lower.contains("magisk")
+            || lower.contains("locationinfo.app")
+            || lower.contains("xposed")) {
+          if (found.length() < 120) found.append(path).append(' ');
+        }
+      } catch (Throwable ignored) {
+        // fd 随时可能关闭
+      }
+    }
+    return found.length() == 0 ? "clean" : dirty("FOUND(" + found + ")");
   }
 
   private static String installedPackagesCheck(Context context) {

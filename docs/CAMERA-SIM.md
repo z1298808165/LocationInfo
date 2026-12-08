@@ -216,6 +216,8 @@ adb shell am start -n com.locationinfo.probe/.CameraProbeActivity --es view surf
 adb shell am start -n com.locationinfo.probe/.CameraProbeActivity --es api 1 --es photo 1  # Camera1 + 拍照 3 次
 adb shell am start -n com.locationinfo.probe/.CameraProbeActivity --es photo 1     # Camera2 额外抓 JPEG（AVD 上会崩，见 §6.7）
 adb shell am start -n com.locationinfo.probe/.CameraProbeActivity --es record 1    # Camera2 会话带一路录像输出，5 秒后停并落盘
+adb shell am start -n com.locationinfo.probe/.CameraProbeActivity --es config 1    # 走 SessionConfiguration/OutputConfiguration 那条改写路径
+adb shell am start -n com.locationinfo.probe/.CameraProbeActivity --es dual 1     # 会话里放两路预览输出（验证共享缓存分支）
 ```
 
 `--es record 1` 的用途是验证「带编码器输出的会话整体放行」：预期的日志是
@@ -333,11 +335,11 @@ adb shell am start -n com.locationinfo.probe/.CameraProbeActivity --es record 1 
 **2026-12-08 真机验证（文件句柄面）**：`--es preview` 播放 1.44 MB 真实 MP4 素材，播放中 `su 0 ls -l
 /proc/<probe>/fd` 里**没有任何** `lspd` 路径（唯一命中 "locationinfo" 的是 probe 自己的 `base.apk`），
 同时 `cacheDir` 为空 → 走的是内存数据源那条路。**2026-12-08 23:23 复测（端口 5038 上的 adb）**同上：
-1.53 MB 素材播放期间无 lspd fd、`cacheDir` 为空；同时 `DETECT verdict=clean counted=15`。
-（共享缓存那条路要有 2 个被接管的非 reader 输出面才会走到，probe 的会话只有 1 个预览面，暂未单独覆盖。）
+1.53 MB 素材播放期间无 lspd fd、`cacheDir` 为空；同时 `DETECT verdict=clean counted=19`。
+**2026-12-08 23:35 共享缓存分支实测**（`--es dual 1`，会话两路预览）：`预览已替换为素材` ×2 → `[CamFeed] [c2] 复用已缓存的素材字节：1397 KB` → 两路都 `视频素材开始播放`；`session configured outputs=2`；播放期间无 lspd fd、`cacheDir` 为空。
 
 **2026-12-08 复核**（真机 `2311DRK48C` / Android 16 / 本机 LSPosed 分支）：probe 的 20 项检测
-**`verdict=clean counted=15`** —— `stack=clean`、`forName=absent`、`maps/mounts/procStatus=clean`、
+**`verdict=clean counted=19`** —— `stack=clean`、`forName=absent`、`maps/mounts/procStatus=clean`、
 `getInstalledPackages=absent`、`mockSetting/appOpsMock=clean`… 。此前唯一的脏项
 `getPackageInfo("com.locationinfo.app")` 已修：`PackageHider` 不再自己抛 `NameNotFoundException`（会被吞
 hooker 异常的 LSPosed 分支吃掉），改成换成一个不存在的包名让 **framework** 抛，异常来源在系统内部。
