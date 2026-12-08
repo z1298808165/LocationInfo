@@ -301,6 +301,9 @@ Hook 侧统一通过 `ModuleState.featureEnabled(SimFeature.X, pkg)` 与
   的 Surface 时不要接管 —— 真机 MTK 平台实测，这类会话换任何一路都会被 HAL 拒绝，应用会报「相机打开失败」。
 - **录像靠「换成品文件」而不是换画面**（`RecordedMediaHooks`）：记录 `setOutputFile` / `MediaMuxer` 的路径，
   在 `stop()/release()` 之后用素材覆盖。只支持文件路径形态；`FileDescriptor` / MediaStore URI 不支持。
+  **必须只覆盖「确认在录视频」的成品**（`MediaRecorder.getSurface()` 调过、`MediaMuxer` 加过 `video/*` 轨道）——
+  录屏 / 语音 / 音频导出也走这两个类，不设闸会把用户文件写坏。临时文件用**中性名** `<成品名>.tmp`，
+  不许出现模块缩写（隐身面）。
 - **`OutputConfiguration` 的 Surface 字段要探测 `mSurface` 与 `mSurfaces` 两种**：Android 15 只有后者，
   只找前者会静默跳过改写。
 - **`ImageReader` 的 Surface 一律保留真实**：拍照要靠真实采集流程，只在

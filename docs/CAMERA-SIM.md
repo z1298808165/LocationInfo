@@ -320,11 +320,21 @@ adb shell am start -n com.locationinfo.probe/.CameraProbeActivity --es record 1 
 | 导出组件 | **没有**。素材只经 LSPosed 远程文件传递，不导出 `ContentProvider`（早期版本导出的那个已删除） |
 | 线程名 | 中性命名为 `CameraThread` / `CameraBackground` / `CameraPhoto`：目标应用能通过 `/proc/self/task/*/comm` 与 `Thread.getAllStackTraces()` 直接看到线程名，带 `CameraGL-xxx`、`CamPlayer-xxx` 这类前缀等于自报家门 |
 | 栈帧 | 复用既有 `StackCleaner`（`Throwable` / `Thread.getStackTrace` 里的模块帧已被清洗） |
+| 落盘痕迹 | 素材不落到目标应用目录；录像替换用的临时文件是**中性名** `<成品名>.tmp`（不许带模块缩写，如 `.li-tmp`），用完即删 |
+| 替换范围 | 只覆盖「确认在录视频」的成品：`MediaRecorder` 调过 `getSurface()`、或 `MediaMuxer` 加过 `video/*` 轨道。录屏 / 语音 / 音频导出也会经过这两个类，不设闸会把用户文件写坏 |
 | 日志 | 仍然只写 logcat（tag `LocationInfo`），不落目标应用可读的文件 |
 | 残留信号 | **未覆盖**：`/proc/self/task` 目录本身、`/proc/self/cmdline`、native 侧扫描（见 `CONTRACTS.md` 的已知限制） |
+| 打开的文件 | **未覆盖（1.2.0 起就有）**：播放素材期间 `MediaPlayer` 持有的是 LSPosed 远程文件 fd，`/proc/self/fd/*` 的 `readlink` 会指向 `/data/adb/lspd/…`。要彻底消掉得把素材先复制进目标应用的 cache（换成一枚"外来文件"，同样可被 `cacheDir.list()` 看到），收益不明显，暂不改 |
 
-**还是能看出一点东西**：`/proc/self/task` 里会出现两个非应用自建的线程（名字已中性化）。这属于"能看出有额外线程"
-的范畴，和既有"能看出被 hook"是同一类问题，靠 LSPosed 隐藏 + Shamiko 兜底。
+**还是能看出一点东西**：`/proc/self/task` 里会出现两个非应用自建的线程（名字已中性化），播放素材期间
+`/proc/self/fd` 里会多一个指向 `lspd` 目录的 fd。这属于「能看出有额外线程 / 额外文件句柄」的范畴，和既有
+「能看出被 hook」是同一类问题，靠 LSPosed 隐藏 + Shamiko 兜底。
+
+**2026-12-08 复核**（真机 `2311DRK48C` / Android 16 / 本机 LSPosed 分支）：probe 的 20 项检测里 19 项干净
+（`stack=clean`、`forName=absent`、`maps/mounts/procStatus=clean`、`getInstalledPackages=absent`、
+`mockSetting/appOpsMock=clean`…）；唯一一项 dirty 是 `getPackageInfo("com.locationinfo.app")` **可见** ——
+`PackageHider` 在「单包查询」这条路上是**抛 `NameNotFoundException`**，本机 LSPosed 分支会吞掉 hooker 抛出的
+异常（见 `DETECTION-ANALYSIS.md` §3 的已知限制），所以这条在这个环境下无效；与相机功能无关，是既有缺口。
 
 ## 9. 素材导入失败怎么查
 

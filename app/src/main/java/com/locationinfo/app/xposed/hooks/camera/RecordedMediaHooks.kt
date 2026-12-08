@@ -29,11 +29,27 @@ internal object RecordedMediaHooks {
   /** 复制素材用的缓冲区：64 KB（太小系统调用多，太大对目标进程堆也不友好）。 */
   private const val COPY_BUFFER_BYTES = 64 * 1024
 
-  /** 临时文件后缀：和成品同目录，保证 `renameTo` 是同文件系统内的原子改名。 */
-  private const val TEMP_SUFFIX = ".li-tmp"
+  /** 临时文件后缀：和成品同目录，保证 `renameTo` 是同文件系统内的原子改名。**不要**带模块缩写（会自报家门）。 */
+  private const val TEMP_SUFFIX = ".tmp"
 
   /** MediaRecorder / MediaMuxer 实例 → 成品文件路径（弱引用，应用释放后自动回收）。 */
   private val outputPaths = WeakHashMap<Any, String>()
+
+  /**
+   * 确认在「录视频」的实例：`MediaRecorder.getSurface()` 调过、或 `MediaMuxer.addTrack` 加过 `video/` 轨道。
+   *
+   * 为什么要这道闸：`MediaMuxer` / `MediaRecorder` 不止相机在用 —— 录屏、语音、导出音频都会走它们。 没有这道闸时，只要目标应用开了摄像头模拟，**任何**
+   * muxer 的成品都会被素材视频覆盖（把应用的 音频/录屏文件写坏）。这不是隐身问题，是会真的弄坏用户数据的正确性问题。
+   */
+  private val videoOutputs = java.util.Collections.newSetFromMap(WeakHashMap<Any, Boolean>())
+
+  private fun markVideo(instance: Any?) {
+    if (instance == null) return
+    synchronized(videoOutputs) { videoOutputs.add(instance) }
+  }
+
+  private fun isVideoOutput(instance: Any): Boolean =
+      synchronized(videoOutputs) { videoOutputs.contains(instance) }
 
   fun install(ctx: HookContext) {
     val recorder = hookRecorder(ctx)
@@ -86,6 +102,18 @@ internal object RecordedMediaHooks {
     ) {
       count++
     }
+    // 只有「取过录像 Surface」的 recorder 才算在录视频：纯录音（setAudioSource + 不取 Surface）不能碰
+    val getSurface = ctx.method(owner, "getSurface")
+    if (
+        getSurface != null &&
+            ctx.hook(getSurface, "camera.recorder.surface") { chain: XposedInterface.Chain ->
+              val result = chain.proceed()
+              runCatching { markVideo(chain.thisObject) }.onFailure { XLog.w(TAG, "标记视频录制失败", it) }
+              result
+            }
+    ) {
+      count++
+    }
     return count
   }
 
@@ -128,6 +156,23 @@ internal object RecordedMediaHooks {
         count++
       }
     }
+    // 只有加过 video/ 轨道的 muxer 才算录像（纯音频 / 录屏导出不能碰）
+    for (method in ctx.anyMethod(owner, "addTrack")) {
+      if (
+          ctx.hook(method, "camera.muxer.addTrack") { chain: XposedInterface.Chain ->
+            val result = chain.proceed()
+            runCatching {
+                  val format = chain.getArg(0) as? android.media.MediaFormat ?: return@runCatching
+                  val mime = format.getString(android.media.MediaFormat.KEY_MIME).orEmpty()
+                  if (mime.startsWith("video/")) markVideo(chain.thisObject)
+                }
+                .onFailure { XLog.w(TAG, "判断 muxer 轨道失败", it) }
+            result
+          }
+      ) {
+        count++
+      }
+    }
     return count
   }
 
@@ -142,7 +187,7 @@ internal object RecordedMediaHooks {
   /**
    * 把 [instance] 记录下来的成品文件换成素材视频。
    *
-   * 前置条件（任一不满足就原样返回）：摄像头模拟开着、素材存在且是视频、目标文件确实存在。
+   * 前置条件（任一不满足就原样返回）：摄像头模拟开着、素材存在且是视频、**这个实例确实在录视频**、 目标文件确实存在。
    *
    * 写入方式：**流式复制到同目录临时文件，再改名覆盖**。不用「整段读进内存」是因为素材可能是几十上百 MB， 而这段代码跑在**目标应用**的进程里 ——
    * 撑爆它的堆等于让应用崩掉，违反「Hook 不能影响目标进程」。 临时文件也保证替换失败时原成品不会被写成半个文件。
@@ -150,6 +195,11 @@ internal object RecordedMediaHooks {
   private fun replaceRecorded(instance: Any?) {
     if (instance == null) return
     val path = synchronized(outputPaths) { outputPaths[instance] } ?: return
+    if (!isVideoOutput(instance)) {
+      // 录屏 / 语音 / 音频导出也会经过 MediaMuxer，绝不能拿素材视频去覆盖它们
+      XLog.d(TAG, "不是视频录制，成品保持原样：$path")
+      return
+    }
     val media = CameraFeed.activeMedia()
     if (media == null) {
       XLog.d(TAG, "摄像头模拟未生效，录像保持原样")
