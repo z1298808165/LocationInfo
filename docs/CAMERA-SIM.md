@@ -220,12 +220,24 @@ adb shell am start -n com.locationinfo.probe/.CameraProbeActivity --es config 1 
 adb shell am start -n com.locationinfo.probe/.CameraProbeActivity --es dual 1     # 会话里放两路预览输出（验证共享缓存分支）
 ```
 
-`--es record 1` 的用途是验证「带编码器输出的会话整体放行」：预期的日志是
-`会话里有录像输出，本次不接管相机`，随后 `recorder stopped bytes=…`；再对照 `files/clips/clip1.mp4`
+`--es record 1` 的用途是验证「带编码器输出的会话整体放行」：预期的日志是`会话里有录像输出，本次不接管相机`，随后 `recorder stopped bytes=…`；再对照 `files/clips/clip1.mp4`
 的 sha256 是否等于素材，就能确认录像成品被换掉了。
 
 它会把拍到的 JPEG 存到 `files/shots/shotN.jpg`（`adb shell run-as com.locationinfo.probe cat … >` 取出），
 并在日志里打 `bytes / head / mean=平均色` —— 素材换成纯色图时，`mean=255,0,254` 就说明替换成功。
+
+**真机测试的两个坑（2026-12-08 踩过）**
+
+1. 重装 probe 后 HyperOS 会**重置 CAMERA 运行时权限**（`pm grant` 过、重装后又变 false），表现为
+   `openCamera2 failed: cannot open camera "0" without camera permission`。装完要：
+   `su 0 pm grant com.locationinfo.probe android.permission.CAMERA` +
+   `su 0 cmd appops set --uid com.locationinfo.probe CAMERA allow`。
+2. 换素材时若远程目录里已经有同名文件（哪怕是 0 字节的残留），管理器 `publish()` 会**跳过已存在的文件**，
+   于是 probe 读到空素材（录出来的 clip 也是 0 字节）。先
+   `su 0 rm /data/adb/lspd/modules/0/com.locationinfo.app/files/cam_<file>` 再让管理器重新发布。
+3. 锁屏或通知栏在前台时 Android 16 会拒绝后台进程开相机
+   （`cannot open camera "0" from background`）—— 测之前先 `input keyevent KEYCODE_WAKEUP` +
+   `wm dismiss-keyguard`，确认 `dumpsys window | grep mCurrentFocus` 是 probe。
 
 **2026-12-07 实测（AVD `sdk_gphone64_x86_64` / Android 15 / LSPosed 2.2.2 / KernelSU）**
 
