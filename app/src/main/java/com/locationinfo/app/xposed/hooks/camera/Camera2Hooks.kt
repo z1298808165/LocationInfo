@@ -664,8 +664,15 @@ internal object Camera2Hooks {
    * API）；这里只覆盖「应用在会话失败前就 `build()` 了一份请求并留着」的情况。真机 Android 16 上
    * `CaptureRequest.Builder(CaptureRequest)` 这个隐藏构造器拿不到（`NoSuchMethod`/隐藏 API 拒绝），
    * 所以这条兜底在部分平台**必然失效**，不能当主路径用。
+   *
+   * **隐藏构造器拿不到时干脆不装这两个 Hook**：`CameraCaptureSessionImpl.setRepeatingRequest` / `capture`
+   * 是最常被调用的框架方法之一，多挂一个只会多一份可探测面（隐身要求：少挂框架方法），收益却是 0。
    */
   private fun hookRequestTargets(ctx: HookContext) {
+    if (requestBuilderCtor == null) {
+      XLog.i(TAG, "隐藏构造器不可用：不装请求目标兜底 Hook（省掉 2 个框架方法拦截）")
+      return
+    }
     val owner = ctx.clazz("android.hardware.camera2.impl.CameraCaptureSessionImpl")
     if (owner == null) {
       XLog.w(TAG, "找不到 CameraCaptureSessionImpl，请求目标无法还原")
@@ -689,32 +696,20 @@ internal object Camera2Hooks {
     }
   }
 
-  /** 「隐藏构造器不可用」只记一次，否则每个请求刷一条 warn。 */
-  private val ctorMissingLogged = java.util.concurrent.atomic.AtomicBoolean(false)
-
   /**
    * 把请求里的假 Surface 换回原 Surface。
    *
    * **不读请求的 target 列表**（`CaptureRequest.getTargets()` 是隐藏 API，本机隐藏 API 豁免失败， 反射调用会被拒）：改为遍历我们自己发出去的假
    * Surface，逐个 `removeTarget` + `addTarget(原 Surface)`。 不在请求里的 target 调 `removeTarget`
    * 会抛，`runCatching` 忽略即可。
+   *
+   * 构造器为 null 时直接放弃 —— 这个 Hook 本身就在「构造器可用」时才装（见 [hookRequestTargets]）。
    */
   private fun rewriteRequestTargets(request: CaptureRequest?): CaptureRequest? {
     if (request == null) return null
+    val ctor = requestBuilderCtor ?: return null
     val dummies = CameraSurfaceMap.dummySurfaces()
     if (dummies.isEmpty()) return request
-    val ctor =
-        requestBuilderCtor
-            ?: run {
-              if (ctorMissingLogged.compareAndSet(false, true)) {
-                XLog.w(
-                    TAG,
-                    "拿不到 CaptureRequest.Builder(CaptureRequest) 构造器（隐藏 API），" +
-                        "改用 Builder 侧还原：alignBuilderTargets / revertAllRemembered",
-                )
-              }
-              return null
-            }
     return runCatching {
           @Suppress("UNCHECKED_CAST")
           val builder = ctor.newInstance(request) as CaptureRequest.Builder
@@ -733,21 +728,14 @@ internal object Camera2Hooks {
   }
 
   /**
-   * 记录「录像输入面」：`MediaRecorder.getSurface()` 与 `MediaCodec.createInputSurface()`。
+   * 记录「录像输入面」：`MediaCodec.createInputSurface()`。
    *
-   * 用途只有一个：会话里出现这类输出时整体放行真实相机 —— MTK 平台实测，带编码器输出的会话只要有一路被 换成我们的 SurfaceTexture，HAL
-   * 就拒绝配置，应用直接报「相机打开失败」。
+   * `MediaRecorder.getSurface()` 由 `RecordedMediaHooks` 一并处理（它本来就要挂这个方法来判定「在录视频」）—— **同一个框架方法不挂两个
+   * Hook**：每多一个拦截点就多一份可探测面，而且两处逻辑没有必须分开的理由。
+   *
+   * 用途：会话里出现这类输出时整体放行真实相机 —— MTK 平台实测，带编码器输出的会话只要有一路被 换成我们的 SurfaceTexture，HAL 就拒绝配置，应用直接报「相机打开失败」。
    */
   private fun hookEncoderSurfaces(ctx: HookContext) {
-    val recorderClass = ctx.clazz("android.media.MediaRecorder")
-    val recorderGetSurface = recorderClass?.let { ctx.method(it, "getSurface") }
-    if (recorderGetSurface != null) {
-      ctx.hook(recorderGetSurface, "camera2.mediaRecorderSurface") { chain: XposedInterface.Chain ->
-        val result = chain.proceed()
-        quietly { CameraSurfaceMap.markEncoderSurface(result as? Surface) }
-        result
-      }
-    }
     val codecClass = ctx.clazz("android.media.MediaCodec")
     val codecCreateInput = codecClass?.let { ctx.method(it, "createInputSurface") }
     if (codecCreateInput != null) {

@@ -130,8 +130,14 @@ Java 层信号（`Location` 三类 + `Settings.Secure` + 包列表）我们已�
    这些在真机 probe 上已经全部生效（`pmGetPackageInfo` 曾是唯一漏项 —— 因该 LSPosed 分支吞 hooker 异常的
    做法无效；2026-12-08 改成「换成不存在的包名让 framework 自己抛」后真机 `verdict=clean`）。native 侧
    （libnesec / libfekit 直接读 props / maps / mounts）必须靠内核级隐藏。
+   **残留信号（已知，2026-12-08 记录）**：`NameNotFoundException` 的 message 会带 `android.overlay.rro.<hex>`
+   这个假包名，检测方若把 message 里的包名与它查询的名字对比能看出不一致。只有「catch 之后还解析 message」的
+   检测才会命中；换成「自己抛」会在吞异常的分支上直接失效（更糟），所以保留当前做法。
 3. `Class.forName` / `ClassLoader.loadClass` 两条 Hook **装上就可能让加固壳出问题**：它们已被**永久移除**
    （不是开关）。`/proc/maps` 与挂载表的删行清洗经复测可常开，因此留在固定策略里。
+   同理，**同一框架方法只挂一个 Hook**：`MediaRecorder.getSurface()` 由录像模块独占（顺手记编码器输出面），
+   `CaptureRequest.Builder(CaptureRequest)` 拿不到时直接不装请求目标兜底（省掉 `setRepeatingRequest` /
+   `capture` 两个最常被调用的拦截点）——「少挂框架方法」比事后藏更容易。
 
 ## 6. 参考实现：`yylsping/coolapk-purifier` 怎么不被易盾检测
 

@@ -80,11 +80,15 @@ internal object PackageHider {
   /**
    * 一定不存在的「假包名」：按被查询包名派生，稳定且不会撞上真实包。
    *
-   * 故意用三段（`android.overlay.nonexistent.<hex>`）：系统里确实存在 `android.overlay.*` 这类 RRO 包名，
-   * 两段名有极小概率撞上真实包（那会把「不存在」变成「拿到另一个包的信息」，反而更可疑）。
+   * 故意用三段（`android.overlay.rro.<hex>`）：系统里确实存在 `android.overlay.*` 这类 RRO 包名，两段名有
+   * 极小概率撞上真实包（那会把「不存在」变成「拿到另一个包的信息」，反而更可疑）；中间段用 `rro` （overlay 的常见形态），不要用 `nonexistent`
+   * 这种一看就是被改过的词。
+   *
+   * 残留信号（已知）：framework 抛出的 `NameNotFoundException` 消息里会带这个假名，检测方若把异常消息里的 包名和它查询的名字对比，能看出不一致 ——
+   * 大多数检测只 `catch` 不看消息，收益大于风险，记在这里备查。
    */
   private fun absentPackageFor(pkg: String): String =
-      "android.overlay.nonexistent." + Integer.toHexString(pkg.hashCode())
+      "android.overlay.rro." + Integer.toHexString(pkg.hashCode())
 
   /** 预热：安装 Hook 前把过滤逻辑、元素类型判断与假包名生成跑一遍。 */
   fun warm() {

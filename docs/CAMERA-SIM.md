@@ -321,6 +321,7 @@ adb shell am start -n com.locationinfo.probe/.CameraProbeActivity --es record 1 
 | 线程名 | 中性命名为 `CameraThread` / `CameraBackground` / `CameraPhoto`：目标应用能通过 `/proc/self/task/*/comm` 与 `Thread.getAllStackTraces()` 直接看到线程名，带 `CameraGL-xxx`、`CamPlayer-xxx` 这类前缀等于自报家门 |
 | 栈帧 | 复用既有 `StackCleaner`（`Throwable` / `Thread.getStackTrace` 里的模块帧已被清洗） |
 | 落盘痕迹 | 素材不落到目标应用目录；录像替换用的临时文件是**中性名** `<成品名>.tmp`（不许带模块缩写，如 `.li-tmp`），用完即删 |
+| Hook 数量 | 只挂**必要**的框架方法：同一个方法不挂两个 Hook（`MediaRecorder.getSurface()` 由 `RecordedMediaHooks` 独占，顺手记「编码器输出面」）；`CaptureRequest.Builder(CaptureRequest)` 隐藏构造器拿不到时**直接不装**请求目标兜底 Hook（少 2 个最常被调用的方法拦截）。相机侧 32 → 29 条 |
 | 替换范围 | 只覆盖「确认在录视频」的成品：`MediaRecorder` 调过 `getSurface()`、或 `MediaMuxer` 加过 `video/*` 轨道。录屏 / 语音 / 音频导出也会经过这两个类，不设闸会把用户文件写坏 |
 | 日志 | 仍然只写 logcat（tag `LocationInfo`），不落目标应用可读的文件 |
 | 残留信号 | **未覆盖**：`/proc/self/task` 目录本身、`/proc/self/cmdline`、native 侧扫描（见 `CONTRACTS.md` 的已知限制） |

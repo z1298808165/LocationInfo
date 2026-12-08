@@ -102,13 +102,18 @@ internal object RecordedMediaHooks {
     ) {
       count++
     }
-    // 只有「取过录像 Surface」的 recorder 才算在录视频：纯录音（setAudioSource + 不取 Surface）不能碰
+    // 只有「取过录像 Surface」的 recorder 才算在录视频：纯录音（setAudioSource + 不取 Surface）不能碰。
+    // 顺手把 Surface 记进 CameraSurfaceMap：会话里出现编码器输出时整体放行真实相机（同一个框架方法只挂这一个 Hook）。
     val getSurface = ctx.method(owner, "getSurface")
     if (
         getSurface != null &&
             ctx.hook(getSurface, "camera.recorder.surface") { chain: XposedInterface.Chain ->
               val result = chain.proceed()
-              runCatching { markVideo(chain.thisObject) }.onFailure { XLog.w(TAG, "标记视频录制失败", it) }
+              runCatching {
+                    markVideo(chain.thisObject)
+                    CameraSurfaceMap.markEncoderSurface(result as? android.view.Surface)
+                  }
+                  .onFailure { XLog.w(TAG, "标记视频录制失败", it) }
               result
             }
     ) {
