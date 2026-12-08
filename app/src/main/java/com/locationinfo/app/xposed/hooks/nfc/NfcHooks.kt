@@ -727,7 +727,7 @@ object NfcHooks {
 
   private fun createLoopHandler(): Handler =
       try {
-        val thread = HandlerThread("LocationInfo-NFC")
+        val thread = HandlerThread("NfcThread")
         thread.start()
         Handler(thread.looper)
       } catch (t: Throwable) {

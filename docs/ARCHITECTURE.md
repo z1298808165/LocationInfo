@@ -47,7 +47,7 @@ UI 修改
 - **按应用覆盖**：`AppConfig.scope.overrides[pkg]`（`AppOverride`）里的开关与模板优先于全局。
 - **目标包名**用 `processName.substringBefore(':')` 推导，不能用 `PackageLoadedParam.packageName`。
 - 没有 tick（服务没跑）时，`fixFor()` 回退到 `config.location` 的固定坐标。
-- **环境隐藏是内置常开的**：`hooks/stealth` 在 `onPackageReady` 装固定 57 条 Hook（栈帧 / 路径 / `/proc` /
+- **环境隐藏是内置常开的**：`hooks/stealth` 在 `onPackageReady` 装固定一组 Hook（本机 77 条：栈帧 / 路径 / `/proc` /
   shell / 包列表 / 系统信号），没有配置项、没有开关，也不看 `simulationEnabled`；`Class.forName` 与
   `ClassLoader.loadClass` 永不 Hook（会让加固壳崩）。
 

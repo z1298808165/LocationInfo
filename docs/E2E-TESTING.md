@@ -86,7 +86,7 @@ adb logcat -s LIProbe:I | Select-String "DETECT"
 | `device`（型号 / 硬件） | sdk_gphone64_x86_64 / ranchu | 23013RK75C / mt6895 |
 | **verdict** | **dirty(10)**（旧口径，含 5 项不计分项） | **clean** / `counted=15` |
 
-> 2026-12-07 起环境隐藏**内置常开、无开关**（约 65 条 Hook：栈帧 / 路径 / `/proc` / shell / 包列表 / 系统信号，
+> 2026-12-07 起环境隐藏**内置常开、无开关**（本机 77 条 Hook：栈帧 / 路径 / `/proc` / shell / 包列表 / 系统信号，
 > 永不 Hook `Class.forName`）。真机按这套策略跑 `probe`：**`verdict=clean` / `counted=15`** ——
 > `pmGetPackageInfo` / `pmGetPackageUid` 都是 `absent`（2026-12-08 起单包查询改成「换成一个不存在的包名，
 > 让 framework 自己抛 `NameNotFoundException`」，因此在吞 hooker 异常的分支上也有效）。`DETECT forName` 为 `absent`：

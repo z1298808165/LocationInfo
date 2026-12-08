@@ -15,8 +15,11 @@ import io.github.libxposed.api.XposedInterface
  * hook 了」。 同理，`com.topjohnwu.magisk` / `org.lsposed.manager` 在包列表里出现也是 root / LSPosed 指纹。
  *
  * 覆盖点（都挂在具体实现类 `ApplicationPackageManager` 上——抽象类 `PackageManager` 的方法会被 实现类覆盖，挂抽象类拦不到）：
- * - `getPackageInfo` / `getApplicationInfo` / `getPackageUid` / `getPackageGids` → 隐藏包换成一个不存在的包名，
- *   让**框架**抛 `NameNotFoundException`（自己抛会被某些 LSPosed 分支吞掉，见 [onQuery]）；
+ * - `getPackageInfo` / `getApplicationInfo` / `getPackageUid` / `getPackageGids` /
+ *   `getApplicationEnabledSetting` → 隐藏包换成一个不存在的包名，让**框架**抛 `NameNotFoundException` （自己抛会被某些
+ *   LSPosed 分支吞掉，见 [onQuery]）；
+ * - `resolveActivity` / `resolveService` / `getLaunchIntentForPackage` /
+ *   `getLeanbackLaunchIntentForPackage` → 直接返回 null（这些接口「解析不到」本来就返回 null，连异常消息都不留痕迹）；
  * - `getInstalledPackages` / `getInstalledApplications` / `queryIntentActivities` → 从结果里摘掉隐藏包；
  * - `ActivityManager.getRunningAppProcesses` / `getRunningServices` → 摘掉本模块自己的进程。
  */

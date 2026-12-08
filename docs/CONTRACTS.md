@@ -806,7 +806,7 @@ MapView(
 环境隐藏在注入进程里**始终生效**：没有总开关、没有分组开关、也不按应用区分 —— 用户不需要判断
 "这个应用要不要开"。对应实现见 `app/src/main/java/com/locationinfo/app/xposed/hooks/stealth/StealthHooks.kt`。
 
-固定策略（每个注入进程都装这几组；约 65 条 Hook，精确值以日志 `stealth hooks installed (methods=…)` 为准 —— 少数重载取决于 ROM）：
+固定策略（每个注入进程都装这几组；本机实测 77 条 Hook，精确值以日志 `stealth hooks installed (methods=…)` 为准 —— 少数重载取决于 ROM）：
 
 | 子模块 | 接管 |
 | --- | --- |
@@ -814,7 +814,7 @@ MapView(
 | `PathGuard` | `File.exists/isFile/isDirectory/canRead/length/listFiles` 对 su / Magisk / Xposed / Frida / 本模块目录的探测 |
 | `ProcFilter` | `/proc/self/{maps,smaps,mounts,mountinfo}` 删行清洗 + `/proc/self/status` 的 TracerPid |
 | `ShellGuard` | `Runtime.exec` / `ProcessBuilder` 里的 su、getprop、`pm list packages`、挂载表查询 |
-| `PackageHider` | 包列表 / 应用信息 / 运行进程里的本模块与 root、Xposed 管理端 |
+| `PackageHider` | 包列表 / 应用信息 / uid·gids / 启用状态 / `resolveActivity`·启动入口 / 运行进程里的本模块与 root、Xposed 管理端 |
 | `HiddenSignals` | `mock_location`、AppOps、`Debug.isDebuggerConnected`、`SystemProperties.get` |
 | `EnvFingerprint` | `Build.TAGS/TYPE` 与模拟器型号（一次性静态改写） |
 
@@ -826,17 +826,20 @@ MapView(
 | 文件存在性 / 目录列举 | `File.exists/isFile/isDirectory/canRead/canExecute/length`、`listFiles()`、`list()`（含 `FilenameFilter` 重载） |
 | `/proc` 伪文件 | `maps` / `smaps` / `status` / `mounts` / `mountinfo`（按**后缀**匹配，所以 `/proc/self/task/<tid>/…` 同样生效） |
 | Shell | `Runtime.exec`、`ProcessBuilder.start`（`su` / `getprop` / `pm list packages` / 挂载表查询） |
-| 包可见性 | `getPackageInfo`、`getApplicationInfo`、`getInstalledPackages`、`getInstalledApplications`、`queryIntentActivities`、`queryIntentServices`、`queryBroadcastReceivers`、`queryIntentContentProviders`、`getRunningAppProcesses`、`getRunningServices` |
+| 包可见性 | `getPackageInfo`、`getApplicationInfo`、`getPackageUid`、`getPackageGids`、`getApplicationEnabledSetting`、`resolveActivity`/`resolveService`、`getLaunchIntentForPackage`/`getLeanbackLaunchIntentForPackage`、`getInstalledPackages`、`getInstalledApplications`、`queryIntentActivities`、`queryIntentServices`、`queryBroadcastReceivers`、`queryIntentContentProviders`、`getRunningAppProcesses`、`getRunningServices` |
 | 系统信号 | `Settings.Secure` 的 `getString/getStringForUser/getInt`、`Settings.Global.getInt`、AppOps 的 `checkOp/checkOpNoThrow/unsafeCheckOpNoThrow`、`Debug.isDebuggerConnected/waitingForDebugger`、`SystemProperties.get`、`Build.TAGS/TYPE` |
 
 **已知缺口（已评估，本轮不补）**
-
 - **打开路径类**：`FileReader` / `RandomAccessFile` / `FileChannel` / NIO `Files.*` / `android.system.Os.stat` 不接管 —— 我们只拦「存在性与目录列举」，不拦「直接 open 再读内容」（`/proc` 那几个伪文件例外）。
   检测器若要绕，直接 `Os.stat("/data/adb/magisk")` 就能过；补它需要构造 `StructStat`，收益低、风险高（返回类型不对会崩目标进程）。
 - `/proc/self/cmdline`、`/proc/self/environ`、`/proc/self/fd/*` 未清洗：`environ` 是 NUL 分隔，按行清洗的模型不适用，需要单独实现。
 - `PackageManager.getInstalledModules`（Android 10+，能直接看到 LSPosed 模块）未拦。
 - `Settings.Secure.getLong`、`Settings.Global.getString` 未拦（现有检测都走 `getInt` / `getString`）。
 - **native 侧完全不在能力范围**：`libnesec` / `libfekit` 直接 syscall 读 props / maps / mounts，只能靠内核级方案（Zygisk + Shamiko / SUSFS）。
+- **线程名必须中性**（2026-12 起对所有注入侧线程生效，不只相机）：目标应用能通过 `/proc/self/task/*/comm`
+  与 `Thread.getAllStackTraces()` 看到线程名，出现 `LocationInfo-*`、`CamSwap-*` 这类前缀等于自报家门。
+  用 `CameraThread` / `CameraBackground` / `CameraPhoto` / `NfcThread` 这种普通名字；同理，注入侧落盘的文件名
+  也不许带模块缩写（临时文件就是 `<成品名>.tmp`）。
 
 新增检测项时按下面这些硬约束写，**每一条都是真机上踩出来的**：
 

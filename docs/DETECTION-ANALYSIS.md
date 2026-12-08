@@ -175,7 +175,8 @@ Java 层信号（`Location` 三类 + `Settings.Secure` + 包列表）我们已�
 
 ### 最终形态（2026-12-07，已落地）
 
-按上面结论，环境隐藏改成了**内置常开、无开关**：固定 57 条 Hook（栈帧 / 路径 / `/proc`（含 maps 与挂载表）/
+按上面结论，环境隐藏改成了**内置常开、无开关**：固定一组 Hook（当时 57 条；2026-12 补了包查询/启动入口几个
+入口后本机为 77 条，见 §5 的复核行）（栈帧 / 路径 / `/proc`（含 maps 与挂载表）/
 shell / 包列表 / mock 标记 / 调试器 / 构建指纹），**永不 Hook `Class.forName` 与 `ClassLoader.loadClass`**，
 安装在 `onPackageReady`。真机结果：
 
