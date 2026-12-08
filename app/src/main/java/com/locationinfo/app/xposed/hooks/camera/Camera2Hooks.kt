@@ -38,6 +38,13 @@ internal object Camera2Hooks {
   private const val RETRY_FALLBACK_DELAY_MS = 150L
 
   /**
+   * 接管会话首次配置失败后，**原样再试一次**的延后时间。
+   *
+   * 真机 MTK 上第一次带假面的 `endConfigure` 会被 HAL 拒（`-38`），隔一会儿同样参数就能过； 300ms 是实测能过、又不至于让用户明显感觉到「相机慢了一拍」的值。
+   */
+  private const val HIJACK_RETRY_DELAY_MS = 300L
+
+  /**
    * `OutputConfiguration` 里装 Surface 的字段。
    *
    * Android 11 起新增「共享输出」(shared surfaces)，实现里同时存在 `mSurface`（主 Surface）与 `mSurfaces`（List）。不同 ROM /
@@ -77,6 +84,7 @@ internal object Camera2Hooks {
   fun install(ctx: HookContext) {
     hookCreateSessionVariants(ctx)
     hookAddTarget(ctx)
+    hookBuildTargets(ctx)
     hookRequestTargets(ctx)
     hookEncoderSurfaces(ctx)
     hookCloseDevice(ctx)
@@ -153,8 +161,10 @@ internal object Camera2Hooks {
     }
     val callback = args[callbackIndex] as CameraCaptureSession.StateCallback
 
-    // 回退真实相机时用它重调原方法：**必须是应用原本的参数**（见 list 分支的注释）
-    val retryArgs = args.toTypedArray()
+    // 两套参数：`hijackedArgs` 是我们改写后交给原方法的（重试接管用），`realArgs` 是应用原本的
+    // （回退真实相机用）。list 分支要分别指向「假 Surface 列表」和「应用原本的列表」。
+    val realArgs = args.toTypedArray()
+    val hijackedArgs = args.toTypedArray()
 
     val undo: (() -> Unit)?
     val outputsCount: Int
@@ -170,17 +180,17 @@ internal object Camera2Hooks {
             undo = { /* Surface 列表是局部副本，原对象本身没被改，不需要撤销 */ }
             outputsCount = outputs.size
             label = "list"
-            // retryArgs 保持**应用原本的列表**：回退真实相机时必须用真实 Surface 重调，
-            // 否则重试出来的会话里还是假 Surface，应用随后 setRepeatingRequest 会抛
-            // 「target not part of session」（真机 Android 16 实测）。
-            retryArgs[listIndex] = outputs
+            hijackedArgs[listIndex] = rewritten
+            realArgs[listIndex] = outputs
           }
           is OutputConfiguration -> {
             val revert = rewriteOutputConfigurations(outputs) ?: return chain.proceed()
             undo = revert
             outputsCount = outputs.size
             label = "outputConfigurations"
-            retryArgs[listIndex] = outputs
+            // 这两个参数是同一批对象：改写是就地改字段，`undo()` 会把字段还原成真实 Surface
+            hijackedArgs[listIndex] = outputs
+            realArgs[listIndex] = outputs
           }
           else -> return chain.proceed()
         }
@@ -194,7 +204,8 @@ internal object Camera2Hooks {
         undo = revert
         outputsCount = configs.size
         label = "sessionConfiguration"
-        retryArgs[configurationIndex] = configuration
+        hijackedArgs[configurationIndex] = configuration
+        realArgs[configurationIndex] = configuration
       }
       else -> return chain.proceed()
     }
@@ -211,7 +222,8 @@ internal object Camera2Hooks {
         wrapSessionCallback(
             original = callback,
             undo = undo,
-            retry = { retryOrigin(origin, method, chain.thisObject, retryArgs) },
+            retryHijacked = { retryOrigin(origin, method, chain.thisObject, hijackedArgs) },
+            retryReal = { retryOrigin(origin, method, chain.thisObject, realArgs) },
         )
     return proceedWithArgs(chain, callbackIndex, wrapped)
   }
@@ -247,9 +259,9 @@ internal object Camera2Hooks {
       XLog.w(TAG, "拿不到原始调用入口，跳过会话改写")
       return chain.proceed()
     }
-    // 回退时重调原方法用的参数：这个隐藏重载的参数本身没被改（改的是 SessionConfiguration 里的字段），
-    // 而 `revert()` 会把那些字段还原，所以直接用当前参数即可
-    val retryArgs = chain.getArgs().toTypedArray()
+    // 这个隐藏重载的参数本身没被改（改的是 SessionConfiguration 里的字段）：
+    // 重试接管时字段仍是假面；回退时 `undo()` 会把字段还原成真实面，所以两套参数相同
+    val args = chain.getArgs().toTypedArray()
     val restoreCallback = { quietly { callbackField.set(configuration, inner) } }
     val wrapped =
         wrapSessionCallback(
@@ -258,7 +270,8 @@ internal object Camera2Hooks {
               revert()
               restoreCallback()
             },
-            retry = { retryOrigin(origin, method, chain.thisObject, retryArgs) },
+            retryHijacked = { retryOrigin(origin, method, chain.thisObject, args) },
+            retryReal = { retryOrigin(origin, method, chain.thisObject, args) },
         )
     if (runCatching { callbackField.set(configuration, wrapped) }.isFailure) {
       revert()
@@ -293,51 +306,78 @@ internal object Camera2Hooks {
     }
   }
 
+  /**
+   * 包一层应用的会话回调：接管失败时先**原样重试一次接管**，再退到真实相机。
+   *
+   * 真机 MTK（Redmi 13C / HyperOS / Android 16）实测：带假 Surface 的 `endConfigure` 第一次会被 HAL 拒 （`Function
+   * not implemented (-38)`），隔一会儿用**同样的参数**再来一次就能成功 —— 所以第一版「失败就回退 真实相机」既浪费了可用的接管机会，又把应用坑了一次。
+   *
+   * 阶梯：接管会话 → （失败）重试接管 → （失败）回退真实相机 → （失败）把失败交回应用， 并把「这台机器接管不了」记到进程级，避免下次开相机再来一遍。
+   */
   private fun wrapSessionCallback(
       original: CameraCaptureSession.StateCallback,
       undo: () -> Unit,
-      retry: () -> Unit,
+      retryHijacked: () -> Unit,
+      retryReal: () -> Unit,
   ): CameraCaptureSession.StateCallback =
       object : CameraCaptureSession.StateCallback() {
+        /** 0 = 首次接管会话，1 = 重试接管会话，2 = 回退真实相机。 */
+        private var phase = 0
+
         override fun onConfigured(session: CameraCaptureSession) {
-          // 会话是在「已放弃接管」之后配好的 = 真实相机：停掉素材渲染，别和真实预览抢同一个 Surface
-          if (CameraSurfaceMap.isBypassed()) {
+          // phase >= 2 说明这一发会话是「真实相机」：停掉素材渲染，别和真实预览抢同一个 Surface
+          if (phase >= 2 || CameraSurfaceMap.isBypassed()) {
             quietly { CameraSurfaceMap.releaseHijack("onConfigured after bypass") }
           }
+          phase = 0
           quietly { original.onConfigured(session) }
         }
 
         override fun onConfigureFailed(session: CameraCaptureSession) {
+          if (phase == 0) {
+            // 第一发接管会话失败：原样再来一次（不清标记、不拆假面，改回来的话 HAL 反而更难接受）
+            phase = 1
+            XLog.i(TAG, "接管会话首次配置失败，${HIJACK_RETRY_DELAY_MS}ms 后原样重试一次")
+            postRetry(HIJACK_RETRY_DELAY_MS) {
+              runCatching { retryHijacked() }
+                  .onFailure {
+                    XLog.w(TAG, "重试接管会话也失败，回退真实相机", it)
+                    fallbackToReal(session)
+                  }
+            }
+          } else {
+            fallbackToReal(session)
+          }
+        }
+
+        /** 退到真实相机：撤掉标记与改写，用应用原本的参数重调原方法。 */
+        private fun fallbackToReal(session: CameraCaptureSession) {
+          phase = 2
           // 先只置「不再接管」标记 + 还原配置，**不要**拆渲染链路（拆了会让重试报 Surface was abandoned）
           CameraSurfaceMap.markBypassed("onConfigureFailed")
-          // 关键：应用手里的 Builder 已经被 addTarget 改成了假 Surface，会话回退后必须改回去，
-          // 否则它在 onConfigured 里 setRepeatingRequest 会抛 IllegalArgumentException（目标不在会话里）
-          revertRememberedTargets("onConfigureFailed")
+          // 应用手里的 Builder 里可能已经有假目标（addTarget 发生在会话创建之前），回退后必须改回真实
+          // Surface，否则它在 onConfigured 里 setRepeatingRequest 会抛 target not part of session
+          revertAllRemembered("fallback")
           quietly { undo() }
-          // 失败瞬间立刻重建会话会被框架拒绝（旧会话还在拆除）：延后一点再试
+          postRetry(RETRY_FALLBACK_DELAY_MS) {
+            val retried = runCatching { retryReal() }
+            if (retried.isFailure) {
+              XLog.w(TAG, "回退真实相机失败，把失败交回应用", retried.exceptionOrNull())
+              CameraSurfaceMap.bypassCurrentDevice("retry failed")
+              quietly { original.onConfigureFailed(session) }
+            }
+          }
+        }
+
+        private fun postRetry(delayMs: Long, action: () -> Unit) {
           val posted =
               runCatching {
                     android.os
                         .Handler(android.os.Looper.getMainLooper())
-                        .postDelayed(
-                            {
-                              val retried = runCatching { retry() }
-                              if (retried.isFailure) {
-                                XLog.w(
-                                    TAG,
-                                    "回退真实相机失败，把失败交回应用",
-                                    retried.exceptionOrNull(),
-                                )
-                                revertRememberedTargets("retry failed")
-                                CameraSurfaceMap.bypassCurrentDevice("retry failed")
-                                quietly { original.onConfigureFailed(session) }
-                              }
-                            },
-                            RETRY_FALLBACK_DELAY_MS,
-                        )
+                        .postDelayed(action, delayMs)
                   }
                   .isSuccess
-          if (!posted) quietly { original.onConfigureFailed(session) }
+          if (!posted) action()
         }
 
         override fun onReady(session: CameraCaptureSession) {
@@ -480,11 +520,13 @@ internal object Camera2Hooks {
           // 只重定向「会话里被我们换掉的那个输出」；其它输出保持应用原本的目标，
           // 否则请求目标不在会话里，HAL 会直接拒绝（相机就打不开了）
           val dummy = CameraSurfaceMap.existingDummyFor(target)
+          // 第一发会话里 `addTarget` 早于会话创建，这一刻假面还不存在 → 先原样放行并记下来，
+          // 等 `CaptureRequest.Builder.build()`（会话已经配好）再把目标换成假面
+          rememberTarget(chain.thisObject, target, dummy)
           if (dummy == null) {
             chain.proceed()
           } else {
             XLog.d(TAG, "请求目标已重定向：$target -> $dummy")
-            rememberTarget(chain.thisObject, target, dummy)
             proceedWithArgs(chain, 0, dummy)
           }
         }
@@ -495,46 +537,92 @@ internal object Camera2Hooks {
     }
   }
 
-  /**
-   * 被我们改过目标的 `CaptureRequest.Builder`：Builder → [(假 Surface, 应用原本的 Surface)]。
-   *
-   * 为什么记 Builder 而不是请求：`addTarget` 发生在「创建会话」之前，那一刻还不知道会话会不会被 HAL 拒绝；
-   * 会话失败后我们要把目标改回去，手上的**唯一**把手就是当时那个 Builder（`chain.thisObject`）。真机 Android 16 上
-   * `CaptureRequest.Builder(CaptureRequest)` 这个隐藏构造器拿不到，所以不能靠「复制请求再改」。
-   */
-  private val rememberedTargets = java.util.WeakHashMap<Any, MutableList<Pair<Surface, Surface>>>()
+  /** 应用加进 `CaptureRequest.Builder` 的一个目标：原始 Surface + 它对应的假 Surface（还没换时为 null）。 */
+  private class TargetPair(val original: Surface, var dummy: Surface?)
 
-  private fun rememberTarget(builder: Any?, original: Surface, dummy: Surface) {
+  /**
+   * Builder → 它上面加过的目标。
+   *
+   * 为什么记 Builder 而不是请求：`addTarget` 发生在「创建会话」之前，那一刻我们还不知道会话会不会成功、 假 Surface 也还没建（假面是在
+   * `createCaptureSession` 里才建的）。真机 Android 16 上 `CaptureRequest.Builder(CaptureRequest)`
+   * 这个隐藏构造器拿不到，所以只能靠 Builder 这个把手， 用公开的 `removeTarget` / `addTarget` 把目标对齐到会话实际用的是谁。
+   */
+  private val pendingTargets = java.util.WeakHashMap<Any, MutableList<TargetPair>>()
+
+  private fun rememberTarget(builder: Any?, surface: Surface, dummy: Surface?) {
     if (builder == null) return
-    synchronized(rememberedTargets) {
-      val list = rememberedTargets.getOrPut(builder) { ArrayList(2) }
-      if (list.none { it.first === dummy }) list.add(dummy to original)
+    synchronized(pendingTargets) {
+      val list = pendingTargets.getOrPut(builder) { ArrayList(2) }
+      val existing = list.firstOrNull { it.original === surface }
+      if (existing == null) {
+        list.add(TargetPair(surface, dummy))
+      } else if (existing.dummy == null && dummy != null) {
+        existing.dummy = dummy
+      }
     }
   }
 
   /**
-   * 把记下来的 Builder 里的假目标改回应用原本的 Surface（会话已回退真实相机时调用）。
+   * 把某个 Builder 里的目标对齐到「本次会话实际用的是谁」： 接管成功时原 Surface → 假 Surface，已回退时假 Surface → 原 Surface。
    *
-   * `removeTarget` / `addTarget` 都是公开 API，直接调即可，不需要隐藏 API 豁免。
+   * @param forceBypass 回退时用：不管当前 `shouldHijack()` 结果，一律改回真实 Surface。
+   * @return 实际改动的处数（0 表示不用动）。
    */
-  private fun revertRememberedTargets(reason: String) {
-    val snapshot =
-        synchronized(rememberedTargets) {
-          val copy = rememberedTargets.entries.map { it.key to it.value.toList() }
-          rememberedTargets.clear()
-          copy
-        }
-    if (snapshot.isEmpty()) return
-    var reverted = 0
-    for ((builder, pairs) in snapshot) {
-      val target = builder as? CaptureRequest.Builder ?: continue
-      for ((dummy, original) in pairs) {
+  private fun alignBuilderTargets(builder: Any?, forceBypass: Boolean = false): Int {
+    if (builder == null) return 0
+    val pairs = synchronized(pendingTargets) { pendingTargets[builder]?.toList() } ?: return 0
+    if (pairs.isEmpty()) return 0
+    val bypassed = forceBypass || CameraSurfaceMap.isBypassed()
+    if (!bypassed && !CameraSurfaceMap.shouldHijack()) return 0
+    val target = builder as? CaptureRequest.Builder ?: return 0
+    var changed = 0
+    for (pair in pairs) {
+      if (bypassed) {
+        val dummy = pair.dummy ?: continue
         val removed = runCatching { target.removeTarget(dummy) }.isSuccess
-        val added = runCatching { target.addTarget(original) }.isSuccess
-        if (removed && added) reverted++
+        val added = runCatching { target.addTarget(pair.original) }.isSuccess
+        if (removed && added) {
+          pair.dummy = null
+          changed++
+        }
+      } else {
+        if (pair.dummy != null) continue
+        val dummy = CameraSurfaceMap.existingDummyFor(pair.original) ?: continue
+        val removed = runCatching { target.removeTarget(pair.original) }.isSuccess
+        val added = runCatching { target.addTarget(dummy) }.isSuccess
+        if (removed && added) {
+          pair.dummy = dummy
+          changed++
+        }
       }
     }
-    XLog.i(TAG, "请求目标已还原为应用原本的 Surface（$reason，$reverted 处）")
+    return changed
+  }
+
+  /** 会话已回退真实相机：把所有记过的 Builder 立刻改回真实 Surface（应用若已提前 build 过就靠这一步）。 */
+  private fun revertAllRemembered(reason: String) {
+    val builders = synchronized(pendingTargets) { pendingTargets.keys.toList() }
+    if (builders.isEmpty()) return
+    var reverted = 0
+    for (builder in builders) reverted += alignBuilderTargets(builder, forceBypass = true)
+    if (reverted > 0) XLog.i(TAG, "请求目标已还原为应用原本的 Surface（$reason，$reverted 处）")
+  }
+
+  /**
+   * `CaptureRequest.Builder.build()` 之前对齐目标 —— 整个「请求目标」方案的**主路径**。
+   *
+   * 时序：`addTarget`（会话之前，此时没有假面）→ `createCaptureSession`（建假面、改会话） → `onConfigured` → 应用 `build()` →
+   * `setRepeatingRequest`。到 `build()` 这一刻我们才知道这一次 到底接管成功还是回退了，所以对齐放在这里，而不是 `addTarget` 里。
+   */
+  private fun hookBuildTargets(ctx: HookContext) {
+    val owner = ctx.clazz("android.hardware.camera2.CaptureRequest\$Builder") ?: return
+    for (method in ctx.anyMethod(owner, "build")) {
+      ctx.hook(method, "camera2.buildTargets") { chain: XposedInterface.Chain ->
+        val changed = runCatching { alignBuilderTargets(chain.thisObject) }.getOrDefault(0)
+        if (changed > 0) XLog.d(TAG, "请求目标已对齐（$changed 处）")
+        chain.proceed()
+      }
+    }
   }
 
   /** `CaptureRequest.Builder(CaptureRequest)`：`CaptureRequest` 不可变，还原目标只能复制一份再改。 */
@@ -549,11 +637,12 @@ internal object Camera2Hooks {
   }
 
   /**
-   * 兜底：会话回退成真实相机后，把**已经 build 出去**的请求里的假目标换回应用原本的 Surface。
+   * 最后的兜底：会话已回退真实相机时，把**已经 build 出去**的请求里的假目标换回应用原本的 Surface。
    *
-   * 主路径是 [revertRememberedTargets]（直接改应用手里的 Builder，不需要隐藏 API）；这里只覆盖 「应用在会话失败前就 `build()`
-   * 了一份请求并留着」的情况。真机 Android 16 上 `CaptureRequest.Builder(CaptureRequest)`
-   * 这个隐藏构造器拿不到（`NoSuchMethod`/隐藏 API 拒绝）， 所以这条兜底在部分平台**必然失效**，不能当主路径用。
+   * 主路径是 `CaptureRequest.Builder.build()` 里的 [alignBuilderTargets] / [revertAllRemembered]（只用公开
+   * API）；这里只覆盖「应用在会话失败前就 `build()` 了一份请求并留着」的情况。真机 Android 16 上
+   * `CaptureRequest.Builder(CaptureRequest)` 这个隐藏构造器拿不到（`NoSuchMethod`/隐藏 API 拒绝），
+   * 所以这条兜底在部分平台**必然失效**，不能当主路径用。
    */
   private fun hookRequestTargets(ctx: HookContext) {
     val owner = ctx.clazz("android.hardware.camera2.impl.CameraCaptureSessionImpl")
@@ -600,7 +689,7 @@ internal object Camera2Hooks {
                 XLog.w(
                     TAG,
                     "拿不到 CaptureRequest.Builder(CaptureRequest) 构造器（隐藏 API），" +
-                        "改用 Builder 侧还原：revertRememberedTargets",
+                        "改用 Builder 侧还原：alignBuilderTargets / revertAllRemembered",
                 )
               }
               return null
@@ -659,7 +748,7 @@ internal object Camera2Hooks {
     val method = ctx.method(owner, "close") ?: return
     ctx.hook(method, "camera2.close") { chain: XposedInterface.Chain ->
       quietly { CameraSurfaceMap.stopAll() }
-      synchronized(rememberedTargets) { rememberedTargets.clear() }
+      synchronized(pendingTargets) { pendingTargets.clear() }
       chain.proceed()
     }
   }

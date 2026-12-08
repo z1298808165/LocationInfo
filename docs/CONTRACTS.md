@@ -294,7 +294,9 @@ Hook 侧统一通过 `ModuleState.featureEnabled(SimFeature.X, pkg)` 与
   `/proc/self/task/*/comm` 与 `Thread.getAllStackTraces()` 看到；不要出现 `CameraGL-*` / `CamPlayer-*`
   这类自报家门的名字。
 - **预览替换是实验性开关**（`camera.previewReplace`，默认关）：默认不动相机会话 —— 拍照换 JPEG、录像换成品
-  文件都不需要改会话；打开后才替换预览 Surface（部分平台会拒绝，必须逐机型验证）。
+  文件都不需要改会话；打开后才替换预览 Surface。**接管会话的第一次 `endConfigure` 可能被 HAL 拒**
+  （真机 MTK 与 AVD 实测都是「第一次失败、第二次成功」），所以失败时先原样重试一次（`HIJACK_RETRY_DELAY_MS`），
+  不要直接回退 —— 那是上一版「MTK 上预览替换不可用」的真正原因。
 - **带录像输出的会话整体放行**：会话里出现 `MediaRecorder.getSurface()` / `MediaCodec.createInputSurface()`
   的 Surface 时不要接管 —— 真机 MTK 平台实测，这类会话换任何一路都会被 HAL 拒绝，应用会报「相机打开失败」。
 - **录像靠「换成品文件」而不是换画面**（`RecordedMediaHooks`）：记录 `setOutputFile` / `MediaMuxer` 的路径，
@@ -303,14 +305,16 @@ Hook 侧统一通过 `ModuleState.featureEnabled(SimFeature.X, pkg)` 与
   只找前者会静默跳过改写。
 - **`ImageReader` 的 Surface 一律保留真实**：拍照要靠真实采集流程，只在
   `acquireNextImage` / `acquireLatestImage` 之后覆盖 JPEG 的 plane buffer。
-- **接管失败必须能回退**：包装会话回调，`onConfigureFailed` 时先 `markBypassed`（只置标记、**不拆**假
-  Surface，拆了重试会报 `Surface was abandoned`）→ `revertRememberedTargets` 把应用 `CaptureRequest.Builder`
-  里的假目标改回真实 Surface → 撤销改写 → 延后 `RETRY_FALLBACK_DELAY_MS` 用原始参数重调原方法；重试也失败
-  再 `bypassCurrentDevice` 清理并把失败交回应用。本次相机设备之后一律放行真实相机。
-- **请求目标还原只能用公开 API**：`CaptureRequest.Builder(CaptureRequest)` 这个隐藏构造器在真机
-  Android 16 上拿不到，所以还原走「记录 Builder → (假 Surface, 原 Surface)，失败时 `removeTarget` +
-  `addTarget` 原地改回」；不还原的话应用会在 `setRepeatingRequest` 抛 `target not part of session`，
-  表现还是「相机打不开」。
+- **回退是阶梯，不是一步**：`onConfigureFailed` →（阶段 0）**原样重试接管** →（阶段 1）失败才
+  `markBypassed`（只置标记、**不拆**假 Surface，拆了重试会报 `Surface was abandoned`）+ 把 Builder 里的假目标
+  改回真实 Surface + 撤销改写 → 延后 `RETRY_FALLBACK_DELAY_MS` 用原始参数重调原方法 → 还失败才
+  `bypassCurrentDevice` 清理、把失败交回应用，并把「这台机器接管不了」记到**进程级**（`hijackUnsupported`，
+  之后不再尝试；否则应用每次开相机都失败一次）。
+- **请求目标在 `build()` 时对齐，而且只用公开 API**：`addTarget` 早于会话创建（那一刻假面还不存在），所以
+  它只记录「Builder → 原 Surface」；等 `CaptureRequest.Builder.build()`（会话已配好）再按真实状态对齐：
+  接管成功 → 换成假面，已回退 → 换回真面。隐藏构造器 `CaptureRequest.Builder(CaptureRequest)` 在真机
+  Android 16 上**拿不到**，不许当主路径；不对齐的话应用会在 `setRepeatingRequest` 抛
+  `target not part of session`，表现就是「相机打不开」。
 - 假预览面固定 `1280×720`（`CameraSurfaceMap.PREVIEW_WIDTH/HEIGHT`）：应用 Surface 的尺寸读不到，
   改写失败时整体放弃，不做「半套替换」。
 

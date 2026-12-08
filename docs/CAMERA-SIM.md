@@ -70,7 +70,19 @@ HAL 都会 `onConfigureFailed`，应用直接报“相机打开失败”）。
 
 **预览替换是实验性开关**（`CameraConfig.previewReplace`，默认**关**）：默认不动相机会话，因此任何机型都不会
 因为会话被改而报错；拍照替换（JPEG 平面覆盖）与录像替换（换成品文件）不需要动会话，始终生效。
-打开后才会替换应用交给相机的预览 Surface —— 真机 MTK 上部分会话形状会被 HAL 拒绝（见 §6）。
+
+**接管会话第一次 configure 可能被拒 —— 原样再试一次就过**：真机 MTK（Redmi 13C / HyperOS / Android 16）
+实测，带假 `SurfaceTexture` 的 `endConfigure` 第一次返回 `Function not implemented (-38)`，**隔 300ms 用同样
+参数再来一次就能成功**（模拟器也能复现同样的「第一次失败、第二次成功」）。所以阶梯是：
+接管会话 →（失败）`HIJACK_RETRY_DELAY_MS` 后原样重试接管 →（失败）回退真实相机 →
+（失败）把失败交回应用并把「这台机器接管不了」记到进程级（之后不再尝试，避免每次开相机都失败一次）。
+
+**请求目标在 `build()` 时对齐**（`CaptureRequest.Builder.build()`）：`addTarget` 发生在「创建会话」之前，
+那时假 Surface 还没建出来（它是 `createCaptureSession` 里才建的），早期实现在 `addTarget` 里决定目标，导致
+「会话换成假面、请求还是真面」→ 应用 `setRepeatingRequest` 抛 `target not part of session`。
+现在 `addTarget` 只记录「Builder → 原 Surface」，到 `build()` 时再按会话的真实状态对齐：
+接管成功 → 换成假面；已回退 → 换回真面（两个方向都只用公开的 `addTarget` / `removeTarget`，
+不依赖隐藏的 `CaptureRequest.Builder(CaptureRequest)` —— 那个构造器在 Android 16 上拿不到）。
 
 **录像改用「换成品文件」**（`RecordedMediaHooks`）：不改会话（预览与录制都是真实画面），
 而是在 `MediaRecorder.stop()` / `MediaMuxer.stop()/release()` 之后，把成品文件覆盖成素材视频。
@@ -261,6 +273,22 @@ adb shell am start -n com.locationinfo.probe/.CameraProbeActivity --es record 1 
 另外两条行为收敛：回退成功后立刻 `releaseHijack()` 停掉素材渲染（否则会和真实预览抢同一个 Surface、画面
 来回闪）；一旦「回退也失败」，本进程内记 `hijackUnsupported`，**不再尝试**改写会话 —— 这台 MTK 机器上失败
 之后连「用原始 Surface 立即重试」都会被 HAL 拒绝（`-38`），只能关掉相机重开，所以必须避免每次开相机都失败一次。
+
+**2026-12-08 真机复测 #3：预览替换从「不可用」变成「可用」**
+
+上一轮同一台机器上预览替换被判「平台拒绝」，本轮定位到根因不是「HAL 不接受假面」，而是
+**第一次 `endConfigure` 必失败、第二次才成功**，以及**请求目标没跟会话对齐**。修掉这两点后：
+
+| 项 | 结果 | 证据 |
+| --- | --- | --- |
+| Camera2 预览替换（预览开关开） | ✅ 预览区整块是素材 | `接管会话首次配置失败，300ms 后原样重试一次` → `session configured outputs=1` → `repeating request set`；截图 12 条色带里前 9 条均值均为 `(255, 0, 254)` |
+| Camera1 预览替换 | ✅ | `Camera1 预览已接管（TextureView，1920×1080）`；截图同样是 `(255, 0, 254)` |
+| Camera1 拍照替换 | ✅ | 3 连拍 `mean=255,0,254`、`已用素材画面替换拍照结果：13002 字节` |
+| 预览开关关（默认路径） | ✅ 不受影响 | `session configured outputs=2`（无改写日志）+ 3 张照片 `mean=255,0,254` |
+| 模拟器回归（AVD / Android 15） | ✅ | 同样是「首次失败 → 300ms 重试成功」，截图色带 `(255, 0, 254)` |
+
+**代价**：这类机型上打开相机后要多等约 300ms（一次重试），用户几乎无感；`previewReplace` 仍默认关，
+因为「重试即可成功」目前只在 MTK + 模拟器上验证过，别的平台可能真的是 HAL 不接受。
 
 ## 8.5 隐身面：这个功能会不会暴露模块
 
