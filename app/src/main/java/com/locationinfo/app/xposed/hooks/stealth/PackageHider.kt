@@ -15,8 +15,8 @@ import io.github.libxposed.api.XposedInterface
  * hook 了」。 同理，`com.topjohnwu.magisk` / `org.lsposed.manager` 在包列表里出现也是 root / LSPosed 指纹。
  *
  * 覆盖点（都挂在具体实现类 `ApplicationPackageManager` 上——抽象类 `PackageManager` 的方法会被 实现类覆盖，挂抽象类拦不到）：
- * - `getPackageInfo` / `getApplicationInfo` → 隐藏包换成一个不存在的包名，让**框架**抛
- *   `NameNotFoundException`（自己抛会被某些 LSPosed 分支吞掉，见 [onQuery]）；
+ * - `getPackageInfo` / `getApplicationInfo` / `getPackageUid` / `getPackageGids` → 隐藏包换成一个不存在的包名，
+ *   让**框架**抛 `NameNotFoundException`（自己抛会被某些 LSPosed 分支吞掉，见 [onQuery]）；
  * - `getInstalledPackages` / `getInstalledApplications` / `queryIntentActivities` → 从结果里摘掉隐藏包；
  * - `ActivityManager.getRunningAppProcesses` / `getRunningServices` → 摘掉本模块自己的进程。
  */
@@ -41,6 +41,10 @@ internal object PackageHider {
     val pm = "android.app.ApplicationPackageManager"
     plan.on(pm, "getPackageInfo", "pkg.info") { chain -> onQuery(chain) }
     plan.on(pm, "getApplicationInfo", "pkg.appInfo") { chain -> onQuery(chain) }
+    // 同一个检测面的其它单包入口：`getPackageUid` / `getPackageGids` 不藏的话，
+    // 「查包名 → NameNotFound，但查 uid → 有值」本身就是矛盾，反过来就暴露了。
+    plan.on(pm, "getPackageUid", "pkg.uid") { chain -> onQuery(chain) }
+    plan.on(pm, "getPackageGids", "pkg.gids") { chain -> onQuery(chain) }
     plan.on(pm, "getInstalledPackages", "pkg.installedPackages") { chain -> onList(chain) }
     plan.on(pm, "getInstalledApplications", "pkg.installedApplications") { chain -> onList(chain) }
     // 四个 query* 是同一检测面的不同入口（只拦 activities 会被 services / receivers 绕过）
@@ -73,9 +77,14 @@ internal object PackageHider {
     return chain.proceed(rewritten)
   }
 
-  /** 一定不存在的「假包名」：按被查询包名派生，稳定、且不会撞上真实包。 */
+  /**
+   * 一定不存在的「假包名」：按被查询包名派生，稳定且不会撞上真实包。
+   *
+   * 故意用三段（`android.overlay.nonexistent.<hex>`）：系统里确实存在 `android.overlay.*` 这类 RRO 包名，
+   * 两段名有极小概率撞上真实包（那会把「不存在」变成「拿到另一个包的信息」，反而更可疑）。
+   */
   private fun absentPackageFor(pkg: String): String =
-      "android.overlay." + Integer.toHexString(pkg.hashCode())
+      "android.overlay.nonexistent." + Integer.toHexString(pkg.hashCode())
 
   /** 预热：安装 Hook 前把过滤逻辑、元素类型判断与假包名生成跑一遍。 */
   fun warm() {

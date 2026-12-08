@@ -48,6 +48,7 @@ final class DetectionProbe {
     dirty += report(out, "shellPmListGrep", pmListCheck(true), true);
     dirty += report(out, "pmGetPackageInfo", packageInfoCheck(context), true);
     dirty += report(out, "pmInstalledPackages", installedPackagesCheck(context), true);
+    dirty += report(out, "pmGetPackageUid", packageUidCheck(context), true);
     dirty += report(out, "maps", mapsCheck(), true);
     dirty += report(out, "mounts", mountsCheck(), true);
     dirty += report(out, "shellMounts", shellMountCheck(), true);
@@ -66,7 +67,7 @@ final class DetectionProbe {
   }
 
   /** 计入 verdict 的检查项数（informational 项不计）。 */
-  private static final int COUNTED_CHECKS = 14;
+  private static final int COUNTED_CHECKS = 15;
 
   private static int report(Consumer<String> out, String key, String value, boolean counted) {
     out.accept("DETECT " + key + "=" + value);
@@ -198,6 +199,18 @@ final class DetectionProbe {
     try {
       context.getPackageManager().getPackageInfo(MODULE_PKG, 0);
       return dirty("visible");
+    } catch (PackageManager.NameNotFoundException e) {
+      return "absent";
+    } catch (Throwable t) {
+      return "ERR:" + t.getClass().getSimpleName();
+    }
+  }
+
+  /** `getPackageUid`：单包入口的另一个常见用法。查包名说「没装」、查 uid 却有值，本身就是矛盾， 所以这条和 [packageInfoCheck] 必须同时干净。 */
+  private static String packageUidCheck(Context context) {
+    try {
+      context.getPackageManager().getPackageUid(MODULE_PKG, 0);
+      return dirty("uid");
     } catch (PackageManager.NameNotFoundException e) {
       return "absent";
     } catch (Throwable t) {

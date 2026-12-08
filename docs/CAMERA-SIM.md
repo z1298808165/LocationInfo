@@ -331,7 +331,7 @@ adb shell am start -n com.locationinfo.probe/.CameraProbeActivity --es record 1 
 「能看出被 hook」是同一类问题，靠 LSPosed 隐藏 + Shamiko 兜底。
 
 **2026-12-08 复核**（真机 `2311DRK48C` / Android 16 / 本机 LSPosed 分支）：probe 的 20 项检测
-**`verdict=clean counted=14`** —— `stack=clean`、`forName=absent`、`maps/mounts/procStatus=clean`、
+**`verdict=clean counted=15`** —— `stack=clean`、`forName=absent`、`maps/mounts/procStatus=clean`、
 `getInstalledPackages=absent`、`mockSetting/appOpsMock=clean`… 。此前唯一的脏项
 `getPackageInfo("com.locationinfo.app")` 已修：`PackageHider` 不再自己抛 `NameNotFoundException`（会被吞
 hooker 异常的 LSPosed 分支吃掉），改成换成一个不存在的包名让 **framework** 抛，异常来源在系统内部。
