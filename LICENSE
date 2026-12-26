@@ -45,6 +45,10 @@ Bundled web assets:
 - Map tiles and geocoding results are requested at runtime from OpenStreetMap /
   高德 / 百度 / Google public services; that data is not part of this
   repository and stays under the respective providers' terms.
+- WiGLE / OpenCelliD network lookup results are requested at runtime with the
+  user's own credentials and are not part of this repository. WiGLE data is
+  subject to its EULA (https://wigle.net/eula.html); OpenCelliD data is
+  licensed under CC BY-SA 4.0 (https://opencellid.org / https://creativecommons.org/licenses/by-sa/4.0/).
 
 Referenced upstream projects (design and behaviour, no vendored source):
 

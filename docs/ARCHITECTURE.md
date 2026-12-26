@@ -6,7 +6,7 @@
 
 ```
 app/src/main/java/com/locationinfo/app
-├── core/        纯 Kotlin 领域层，无 Android 依赖（除少数构造器）
+├── core/        纯 Kotlin 领域层，无 Android 依赖（除少数构造器）；network/ 放服务数据模型和查询规则
 │   ├── geo/     坐标、距离、WGS84/GCJ02/BD09 转换
 │   ├── model/   全部可序列化模型（AppConfig / 模板 / Tick …）
 │   ├── route/   路径引擎、抖动、跑道
@@ -15,6 +15,8 @@ app/src/main/java/com/locationinfo/app
 ├── data/        管理端数据层
 │   ├── AppStore          UI 唯一状态源（StateFlow）+ 持久化 + 发布
 │   ├── RemoteBridge      LSPosed 服务（远程偏好 / 作用域同步）
+│   ├── CoverageApi       管理端只读查询（WiGLE / OpenCelliD）与响应验证
+│   ├── CoverageCredentialsStore  管理端专有加密凭据，不随模板发布
 │   ├── MapGeocoder       搜索路由（高德 REST → 高德 SDK → OSM/Photon）
 │   ├── CameraLibrary     摄像头素材导入 / 元数据 / 缩略图（只在管理端进程；publish 时写进 LSPosed 远程文件）
 │   ├── AppInventory      已安装应用清单（缓存）
@@ -50,6 +52,17 @@ UI 修改
 - **环境隐藏是内置常开的**：`hooks/stealth` 在 `onPackageReady` 装固定一组 Hook（本机 77 条：栈帧 / 路径 / `/proc` /
   shell / 包列表 / 系统信号），没有配置项、没有开关，也不看 `simulationEnabled`；`Class.forName` 与
   `ClassLoader.loadClass` 永不 Hook（会让加固壳崩）。
+
+## 按虚拟位置查询网络数据
+
+```
+Wi-Fi / 基站页的显式按钮 → CoverageApi（管理端 IO 线程，官方只读 GET）
+   → 数据预览 / 基站草稿 → 用户确认 → AppStore.update（原有模板同步链路）
+CoverageCredentialsStore（独立 AES-GCM + AndroidKeyStore，仅管理端）→ 不进入 AppConfig / RemoteBridge / Hook
+```
+
+查询点位取管理端已经发布的虚拟位置（`AppLog.tick` 与配置的虚拟定位）；只有启用路线或开始模拟时才有实时 tick，
+不读取设备真实位置。若查询期间离开页面，返回结果不得写入草稿。这里只生成模板，不给目标应用发起任何请求。
 
 ## 虚拟摄像头的数据流
 

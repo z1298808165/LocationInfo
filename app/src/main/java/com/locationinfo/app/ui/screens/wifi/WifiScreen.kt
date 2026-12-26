@@ -7,19 +7,26 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import com.locationinfo.app.R
 import com.locationinfo.app.core.model.WifiAp
 import com.locationinfo.app.core.model.WifiConfig
 import com.locationinfo.app.core.model.WifiProfile
+import com.locationinfo.app.core.network.CoverageDraft
+import com.locationinfo.app.core.network.CoverageSource
 import com.locationinfo.app.core.wifi.WifiFactory
 import com.locationinfo.app.data.AppLog
 import com.locationinfo.app.data.AppStore
+import com.locationinfo.app.data.CoverageCredentialsStore
 import com.locationinfo.app.data.WifiScanner
 import com.locationinfo.app.ui.components.AppIcon
 import com.locationinfo.app.ui.components.EmptyHint
@@ -29,7 +36,10 @@ import com.locationinfo.app.ui.components.PreferenceGroup
 import com.locationinfo.app.ui.components.PreferenceHint
 import com.locationinfo.app.ui.components.ScreenScaffold
 import com.locationinfo.app.ui.components.VerticalGap
+import com.locationinfo.app.ui.components.rememberMessenger
 import com.locationinfo.app.ui.components.topBarScroll
+import com.locationinfo.app.ui.screens.coverage.CoverageDraftDialog
+import com.locationinfo.app.ui.screens.coverage.CoverageQueryButton
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Switch
 import top.yukonga.miuix.kmp.glass.GlassDropdownPreference
@@ -51,6 +61,9 @@ fun WifiScreen(onBack: () -> Unit) {
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
   val config by AppStore.config.collectAsState()
+  val liveTick by AppLog.tick.collectAsState()
+  val coverageCredentials by CoverageCredentialsStore.credentials.collectAsState()
+  val liveTickState = rememberUpdatedState(liveTick)
   val wifi = config.wifi
   val profiles = config.wifiProfiles
   val profile = config.activeWifiProfile()
@@ -58,9 +71,19 @@ fun WifiScreen(onBack: () -> Unit) {
 
   // 编辑态：index = -1 未在编辑，-2 表示新增
   val edit = remember { WifiEditState() }
+  val messenger = rememberMessenger()
+  var pendingWifi by remember { mutableStateOf<Pair<CoverageDraft, String>?>(null) }
+  var pendingPreview by remember { mutableStateOf("") }
   // 编辑器是页面内的「二级页」：系统返回先收起它，否则会直接退回地图页
   BackHandler(enabled = edit.editing) { edit.cancel() }
   val scrollState = rememberScrollState()
+  LaunchedEffect(edit.editing) {
+    // Editing an existing template must not receive a late search result.
+    if (edit.editing) {
+      pendingWifi = null
+      pendingPreview = ""
+    }
+  }
 
   fun updateWifi(transform: (WifiConfig) -> WifiConfig) {
     AppStore.update { it.copy(wifi = transform(it.wifi)) }
@@ -81,6 +104,27 @@ fun WifiScreen(onBack: () -> Unit) {
       val updated = transform(list[index])
       list[index] = updated
       cfg.copy(wifiProfiles = list, wifi = cfg.wifi.copy(profileId = updated.id))
+    }
+  }
+
+  fun applyCoverageQuery(draft: CoverageDraft) {
+    when (draft) {
+      is CoverageDraft.WiFi -> {
+        AppStore.update { cfg ->
+          val profile = draft.profile
+          val name =
+              profile.name.takeIf { existing -> cfg.wifiProfiles.none { it.name == existing } }
+                  ?: "${profile.name} · ${profile.id.takeLast(8)}"
+          cfg.copy(
+              wifiProfiles =
+                  cfg.wifiProfiles.filterNot { it.id == profile.id } + profile.copy(name = name),
+              wifi = cfg.wifi.copy(profileId = profile.id),
+          )
+        }
+        AppLog.add("WiFi", "已保存 WiGLE 模板：${draft.profile.aps.size} 条记录")
+        messenger.show("已保存 ${draft.profile.aps.size} 个热点的独立模板；启用 Wi-Fi 模拟后生效")
+      }
+      is CoverageDraft.Cellular -> Unit
     }
   }
 
@@ -185,7 +229,7 @@ fun WifiScreen(onBack: () -> Unit) {
                 // 先滚动、再让出顶栏/导航栏高度：内容从玻璃栏下面穿过
                 .topBarScroll()
                 .verticalScroll(scrollState, overscrollEffect = null)
-                .padding(padding)
+                .padding(padding),
     ) {
       // 编辑态只显示编辑器（之前插在接入点列表和快捷操作之间，把页面切成三段）
       if (edit.editing) {
@@ -332,10 +376,36 @@ fun WifiScreen(onBack: () -> Unit) {
             onClick = { generateDefault() },
         )
       }
+      VerticalGap()
+      PreferenceGroup("按虚拟位置查询") {
+        InfoPreference("WiGLE", if (coverageCredentials.hasWiGle()) "已配置" else "未配置")
+        CoverageQueryButton(
+            source = CoverageSource.WIGLE,
+            onDraft = { draft, detail -> pendingWifi = draft to detail },
+            onMessage = { messenger.show(it) },
+        )
+        PreferenceHint("查询基于当前虚拟位置的 WGS-84 坐标，半径约 300 米；结果先预览，确认后才保存为独立模板。查询不会连接热点。")
+      }
 
       PreferenceHint("模拟只在「开始模拟」后、且当前应用在作用域内时生效；改完配置请强制停止目标应用再打开。")
       VerticalGap(24)
     }
+  }
+  pendingWifi?.let { (draft, detail) ->
+    CoverageDraftDialog(
+        title = "保存 WiGLE 模板",
+        summary = (draft as? CoverageDraft.WiFi)?.profile?.name.orEmpty(),
+        detail = detail,
+        confirmText = "保存模板",
+        onDismiss = {
+          pendingWifi = null
+          pendingPreview = ""
+        },
+        onConfirm = {
+          applyCoverageQuery(draft)
+          pendingWifi = null
+        },
+    )
   }
 }
 

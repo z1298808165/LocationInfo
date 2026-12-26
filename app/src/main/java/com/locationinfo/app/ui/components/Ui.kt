@@ -460,6 +460,7 @@ fun LabeledField(
     keyboardType: KeyboardType = KeyboardType.Text,
     enabled: Boolean = true,
     singleLine: Boolean = true,
+    clearContentDescription: String? = null,
 ) {
   InlineTextField(
       value = value,
@@ -472,6 +473,7 @@ fun LabeledField(
       keyboardType = keyboardType,
       enabled = enabled,
       singleLine = singleLine,
+      clearContentDescription = clearContentDescription,
   )
 }
 
@@ -507,6 +509,7 @@ fun InlineTextField(
     keyboardType: KeyboardType = KeyboardType.Text,
     enabled: Boolean = true,
     singleLine: Boolean = true,
+    clearContentDescription: String? = null,
 ) {
   val state = rememberTextFieldState(value)
   // 外部值变化（切换路点、模板、程序化写入）时同步；值相同就不动，避免打断输入
@@ -536,6 +539,32 @@ fun InlineTextField(
       enabled = enabled,
       keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
       lineLimits = if (singleLine) TextFieldLineLimits.SingleLine else TextFieldLineLimits.Default,
+      trailingIcon =
+          if (clearContentDescription != null) {
+            {
+              if (state.text.isNotEmpty()) {
+                Box(
+                    modifier =
+                        Modifier.padding(end = 4.dp).size(36.dp).clip(CircleShape).clickable(
+                            enabled = enabled
+                        ) {
+                          state.setTextAndPlaceCursorAtEnd("")
+                          onValueChange("")
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                  AppIcon(
+                      R.drawable.ic_close,
+                      clearContentDescription,
+                      tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                      modifier = Modifier.size(16.dp),
+                  )
+                }
+              }
+            }
+          } else {
+            null
+          },
   )
 }
 

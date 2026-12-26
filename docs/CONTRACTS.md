@@ -93,6 +93,8 @@ adb install -r app\build\outputs\apk\release\app-release.apk
 | `app/src/main/java/com/locationinfo/app/data/RemoteBridge.kt` | 与 LSPosed 服务通信，写 remote prefs |
 | `app/src/main/java/com/locationinfo/app/data/AppSignature.kt` | 读本机安装包的包名 / 签名 SHA1（高德 Android Key 绑定用） |
 | `app/src/main/java/com/locationinfo/app/data/MapGeocoder.kt` | 地点搜索 / 逆地理编码路由：高德 Web Key → REST，只有 AppKey → 高德搜索 SDK，其余 → OSM / Photon |
+| `app/src/main/java/com/locationinfo/app/data/CoverageApi.kt` | WiGLE / OpenCelliD 只读查询：仅由管理端显式触发，虚拟点统一 WGS-84；错误不得改写已有模板 |
+| `app/src/main/java/com/locationinfo/app/data/CoverageCredentialsStore.kt` | 网络服务凭据的唯一存储，管理端私有；禁止放进 `AppConfig`、远程偏好或模板 |
 | `app/src/main/java/com/locationinfo/app/data/AmapSdkGeocoder.kt` | 高德搜索 SDK（`com.amap.api:search`）封装，用 AppKey 做 POI 搜索与逆地理编码 |
 | `app/src/main/java/com/locationinfo/app/xposed/HookContext.kt` | Hook 辅助（`hook`、`hookByName`、`hookAll`、`clazz`、日志） |
 | `app/src/main/java/com/locationinfo/app/xposed/ModuleState.kt` | **Hook 侧唯一状态源**：`ModuleState.config` / `.tick` / `.fixFor(pkg)` |
@@ -132,7 +134,7 @@ fun XxxScreen(onBack: () -> Unit)
 ```
 
 状态读取：`val config by AppStore.config.collectAsState()`；修改：`AppStore.update { it.copy(...) }`。
-**不要**直接把配置写进 SharedPreferences。
+**不要**直接把配置写进 SharedPreferences（仅 [CoverageCredentialsStore](../app/src/main/java/com/locationinfo/app/data/CoverageCredentialsStore.kt) 等仅管理端使用的私密数据有独立存储例外）。
 
 ### 顶栏与滚动
 

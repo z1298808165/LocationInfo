@@ -27,9 +27,11 @@ import com.locationinfo.app.ui.components.PreferenceHint
 import com.locationinfo.app.ui.components.ScreenScaffold
 import com.locationinfo.app.ui.components.VerticalGap
 import com.locationinfo.app.ui.components.topBarScroll
+import com.locationinfo.app.ui.screens.coverage.CoverageSettingsScreen
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.glass.GlassDropdownPreference
 import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.Link
 import top.yukonga.miuix.kmp.icon.symbol.Log2
 import top.yukonga.miuix.kmp.icon.symbol.Refresh
 import top.yukonga.miuix.kmp.preference.ArrowPreference
@@ -51,6 +53,12 @@ fun SettingsScreen(
   val scope by RemoteBridge.scope.collectAsState()
   val connected = bridge == RemoteBridge.Status.CONNECTED
   var confirmReset by remember { mutableStateOf(false) }
+  var showCoverage by remember { mutableStateOf(false) }
+
+  if (showCoverage) {
+    CoverageSettingsScreen(onBack = { showCoverage = false })
+    return
+  }
 
   ScreenScaffold(title = "设置", onBack = onBack) { padding ->
     Column(
@@ -59,7 +67,7 @@ fun SettingsScreen(
                 // 先滚动、再让出顶栏高度：内容从玻璃顶栏下面穿过
                 .topBarScroll()
                 .verticalScroll(rememberScrollState(), overscrollEffect = null)
-                .padding(padding)
+                .padding(padding),
     ) {
       PreferenceGroup("运行模式") {
         GlassDropdownPreference(
@@ -108,6 +116,11 @@ fun SettingsScreen(
               )
             },
             onClick = onOpenMap,
+        )
+        ArrowPreference(
+            title = "网络数据服务",
+            startAction = { PrefSymbol(MiuixIcons.Symbol.Link) },
+            onClick = { showCoverage = true },
         )
       }
 

@@ -24,8 +24,8 @@ LocationInfo 是一个 LSPosed 模块（libxposed API 102）：管理端用 Comp
 
 - **📍 定位模拟** —— 地图选点 / 地点搜索 / 经纬度输入；精度、海拔、速度、方位、随机偏移可调；三个坐标系（WGS-84 / GCJ-02 / BD-09）支持按应用覆盖。覆盖 `LocationManager` 五条主路径（`getLastKnownLocation` / `getCurrentLocation` / `requestSingleUpdate` / `requestLocationUpdates` / `registerLocationListener`）、GNSS 卫星状态，以及高德 / 百度 / 腾讯 / 华为 / GMS 厂商 SDK。
 - **🛣 路径模拟** —— 多路点规划、自动推进、摇杆控制、跟随真实定位、循环、停留、自然速度变化与平滑启停，另有跑道生成与路线收藏。
-- **📡 基站模拟** —— 模板管理、真实小区扫描、地图匹配、CSV 基站库导入、按路径动态匹配；服务小区 + 邻区（GSM / WCDMA / LTE / NR）一起造。
-- **📶 Wi-Fi 模拟** —— 虚拟热点模板、**一键把本机真实 Wi-Fi（含当前连接）扫成模板**、多模板切换、扫描结果注入、连接信息（SSID / BSSID / RSSI / IP）模拟。
+- **📡 基站模拟** —— 模板管理、真实小区扫描、地图匹配、CSV 基站库导入、按路径动态匹配、从 OpenCelliD 按虚拟位置查询；服务小区 + 邻区（GSM / WCDMA / LTE / NR）一起造。
+- **📶 Wi-Fi 模拟** —— 虚拟热点模板、**一键把本机真实 Wi-Fi（含当前连接）扫成模板**、从 WiGLE 按虚拟位置查询热点、多模板切换、扫描结果注入、连接信息（SSID / BSSID / RSSI / IP）模拟。
 - **🔵 蓝牙模拟** —— 已配对设备列表、BLE 扫描结果注入（含真实广播字节构造）。
 - **🏷 NFC 模拟** —— Reader Mode 标签注入、NDEF 记录（文本 / URI / 原始），`Tag` / `Ndef` 读取兜底。
 - **📷 虚拟摄像头** —— 把目标应用的相机画面替换成你导入的视频或图片：拍照与录像成品都会换成素材，取景替换是实验性开关（默认关闭，按机型单独打开）；旋转 / 镜像在渲染时应用，改素材不需要重启目标应用。
@@ -129,6 +129,19 @@ adb shell am broadcast -a com.locationinfo.app.action.SET_LOCATION \
   -n com.locationinfo.app/.control.ControlReceiver --ed latitude 31.2304 --ed longitude 121.4737 --ef accuracy 5.0
 adb shell am broadcast -a com.locationinfo.app.action.STOP -n com.locationinfo.app/.control.ControlReceiver
 ```
+
+### 按虚拟位置查询基站与 Wi-Fi
+
+> 这两个联网查询功能未经充分测试，可能存在问题，随缘更新。首次使用建议先试查少量范围，避免误用其他位置或消耗过多查询额度。
+
+在「设置 → 网络数据服务」填写 **WiGLE API Name + API Token**（[WiGLE 官方 API](https://api.wigle.net/)）和/或 **OpenCelliD API Key**（[OpenCelliD 官方接口](https://wiki.opencellid.org/docs/api/overview)），阅读并确认相应服务的数据使用条款后保存。保存位于页面顶部；每个凭据输入框右侧可单独清空，仍需保存更改。凭据仅在本机管理端加密保存，不会随模拟模板同步给目标进程。两家服务分别提供 Wi-Fi 与基站查询。
+
+- Wi-Fi 页点击「从 WiGLE 查询附近网络」，基站页点击「从 OpenCelliD 查询附近网络」。只按当前虚拟位置（含正在运行的路线）约 300 米范围查询，不会把真实 GPS 位置发给服务商。
+- 每次查询最多获取 24 条记录。Wi-Fi 先预览，确认后保存为独立模板；基站先进入草稿，检查并保存后才会写入模板。查询失败或放弃草稿不会改现有模板，不会启用模拟或自动查询。
+- 返回的是历史观测或估算坐标，不是现场扫描结果。Wi-Fi 的 RSSI 未提供实测时为估计值，基站信号按观测强度或默认值生成；未知的 Wi-Fi 加密能力可能在编辑后回落到 WPA2 默认格式。网络标识和制式无法模拟的条目会跳过；无结果、额度耗尽、凭据错误等不会自动重试或回退到其他位置。
+- OpenCelliD 每日有免费请求额度，单次区域查询会消耗请求额度，查询结果与 CSV 导入均需保留相应署名。WiGLE 限额随账号历史变化，受 [WiGLE EULA](https://wigle.net/eula.html) 约束，商业用途须事先取得授权；不得把服务商数据作为可共享的公共接口分发。
+
+基站数据来源：[OpenCelliD](https://opencellid.org) · [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)；Wi-Fi 数据来源：[WiGLE](https://wigle.net)。位置单位经 WGS-84 转换后查询。没有预封装数据或开放代理；转换为模拟模板时会删去部分信号和加密能力，坐标经坐标系转换并限制为 24 条，请保留数据来源和本修改说明。
 
 ### 技术栈
 
