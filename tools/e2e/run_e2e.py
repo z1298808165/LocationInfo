@@ -12,11 +12,14 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import html
 import json
+import re
 import subprocess
 import tempfile
 import time
+import xml.etree.ElementTree as ET
 
 FAKE_LAT = 31.2304
 FAKE_LON = 121.4737
@@ -208,6 +211,32 @@ def run_probe(serial: str) -> dict | None:
         return None
 
 
+def stage_emulator_config(serial: str, base: dict | None = None) -> tuple[bool, str]:
+    """Stage only on the dedicated, explicitly selected coverage emulator without root."""
+    if not re.fullmatch(r"emulator-\d+", serial):
+        return False, "验收场景只允许测试模拟器序列号，未操作其他设备"
+    devices = adb(serial, "devices")
+    if f"{serial}\tdevice\n" not in devices.replace("\r\n", "\n") + "\n":
+        return False, "指定模拟器未在线，未操作其他设备"
+    if adb(serial, "shell", "getprop", "ro.build.type").strip() != "userdebug":
+        return False, "指定模拟器不是调试镜像，未修改配置"
+    # 用完整配置覆盖所有能力开关，绝不能将预检当作修改用户模拟配置。
+    patch = build_patch(False, False, False, False, False, "APP_HOOK", [], sim_enabled=False)
+    if base:
+        patch = deep_update(dict(base), patch)
+    payload = json.dumps(patch, ensure_ascii=False, separators=(",", ":"))
+    if len(payload.encode("utf-8")) > 16384:
+        return False, "单次原生控制广播的配置过大，未修改配置"
+    result = adb(
+        serial, "shell", "am", "broadcast", "-a", "com.locationinfo.app.action.APPLY_CONFIG",
+        "-n", f"{APP}/.control.ExternalControlReceiver",
+        "--es", "jsonB64", base64.b64encode(payload.encode()).decode(), timeout=12,
+    )
+    if "Broadcast completed: result=0" not in result:
+        return False, "测试模拟器未接受离线配置（不改变用户数据）"
+    return True, "仅测试模拟器的外部控制接收器已接受配置"
+
+
 def reboot_and_wait(serial: str) -> None:
     say("重启设备（system_server 需要重新注入）")
     adb(serial, "reboot")
@@ -318,7 +347,24 @@ def main() -> int:
     ap.add_argument("--serial", default="emulator-5556")
     ap.add_argument("--scenario", type=int, default=0)
     ap.add_argument("--skip-install", action="store_true")
+    ap.add_argument(
+        "--coverage-preview", action="store_true",
+        help="隔离测试模拟器的离线配置预检；不涵盖凭据、更新构建或真实服务查询",
+    )
     args = ap.parse_args()
+
+    if args.coverage_preview:
+        if args.scenario or not args.skip_install:
+            ap.error("预检必须指定 --skip-install 且不混用原有场景")
+        status, detail = stage_emulator_config(args.serial)
+        if status:
+            say(f"离线配置预检成功，不涵盖凭据与真实查询；{detail}")
+            return 0
+        say(detail)
+        return 1
+
+    if args.scenario and not any(s["id"] == args.scenario for s in scenarios()):
+        ap.error("未知场景编号")
 
     if not args.skip_install:
         say("安装 app / probe")

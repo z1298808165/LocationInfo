@@ -15,11 +15,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -33,7 +35,12 @@ import com.locationinfo.app.core.model.CellTower
 import com.locationinfo.app.core.model.CellularConfig
 import com.locationinfo.app.core.model.CellularProfile
 import com.locationinfo.app.core.model.RadioType
+import com.locationinfo.app.core.network.COVERAGE_DRAFT_TAG
+import com.locationinfo.app.core.network.CoverageDraft
+import com.locationinfo.app.core.network.CoverageSource
+import com.locationinfo.app.data.AppLog
 import com.locationinfo.app.data.AppStore
+import com.locationinfo.app.data.CoverageCredentialsStore
 import com.locationinfo.app.ui.components.AppIcon
 import com.locationinfo.app.ui.components.EmptyHint
 import com.locationinfo.app.ui.components.InfoPreference
@@ -43,6 +50,9 @@ import com.locationinfo.app.ui.components.ScreenScaffold
 import com.locationinfo.app.ui.components.VerticalGap
 import com.locationinfo.app.ui.components.rememberMessenger
 import com.locationinfo.app.ui.components.topBarScroll
+import com.locationinfo.app.ui.screens.coverage.CoverageDraftDialog
+import com.locationinfo.app.ui.screens.coverage.CoverageQueryButton
+import com.locationinfo.app.ui.screens.coverage.coverageDraftText
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -75,10 +85,24 @@ fun CellularScreen(onBack: () -> Unit) {
   val existing = editingId?.let { id -> config.cellularProfiles.firstOrNull { it.id == id } }
   val editing = existing ?: draftProfile
   val creating = existing == null && draftProfile != null
+  val liveTick by AppLog.tick.collectAsState()
+  val liveTickState = rememberUpdatedState(liveTick)
+  var pendingCells by remember { mutableStateOf<Pair<CellularProfile, String>?>(null) }
+  var pendingCellDraft by remember { mutableStateOf<Pair<CoverageDraft, String>?>(null) }
 
   // 编辑器是页面内部的「二级页」：系统返回要先收起它。
   // 少了这一层，返回键会落到 AppRoot 的 BackHandler，直接退回地图页（"返回跳首页"）。
-  BackHandler(enabled = editing != null) { if (creating) draftProfile = null else editingId = null }
+  BackHandler(enabled = editing != null) {
+    pendingCells = null
+    pendingCellDraft = null
+    if (creating) draftProfile = null else editingId = null
+  }
+  LaunchedEffect(editing != null) {
+    if (editing != null) {
+      pendingCells = null
+      pendingCellDraft = null
+    }
+  }
 
   if (editing != null) {
     CellularEditor(
@@ -99,7 +123,7 @@ fun CellularScreen(onBack: () -> Unit) {
               {
                 AppStore.update { cfg ->
                   cfg.copy(
-                      cellular = cfg.cellular.copy(activeProfileId = editing.id, enabled = true)
+                      cellular = cfg.cellular.copy(activeProfileId = editing.id, enabled = true),
                   )
                 }
               }
@@ -107,6 +131,7 @@ fun CellularScreen(onBack: () -> Unit) {
         onSave = { updated ->
           AppStore.update { cfg ->
             val exists = cfg.cellularProfiles.any { it.id == updated.id }
+            val fromCoverage = updated.id.startsWith("$COVERAGE_DRAFT_TAG")
             cfg.copy(
                 cellularProfiles =
                     if (exists) {
@@ -115,8 +140,11 @@ fun CellularScreen(onBack: () -> Unit) {
                       cfg.cellularProfiles + updated
                     },
                 cellular =
-                    if (cfg.cellular.activeProfileId.isBlank()) {
-                      cfg.cellular.copy(activeProfileId = updated.id)
+                    if (fromCoverage || cfg.cellular.activeProfileId.isBlank()) {
+                      cfg.cellular.copy(
+                          activeProfileId = updated.id,
+                          useDatabase = if (fromCoverage) false else cfg.cellular.useDatabase,
+                      )
                     } else {
                       cfg.cellular
                     },
@@ -148,6 +176,37 @@ fun CellularScreen(onBack: () -> Unit) {
         onCreateDraft = { scanned -> draftProfile = scanned },
     )
   }
+  pendingCells?.let { (profile, _) ->
+    CoverageDraftDialog(
+        title = "使用 OpenCelliD 基站草稿",
+        summary = profile.name,
+        detail = coverageDraftText({ true }, "", profile) ?: return@let,
+        confirmText = "编辑草稿",
+        onDismiss = {
+          pendingCells = null
+          pendingCellDraft = null
+        },
+        onConfirm = {
+          draftProfile = profile
+          pendingCells = null
+          pendingCellDraft = null
+        },
+    )
+  }
+  pendingCellDraft?.let { (draft, detail) ->
+    val cells = draft as? CoverageDraft.Cellular ?: return@let
+    CoverageDraftDialog(
+        title = "使用 OpenCelliD 基站草稿",
+        summary = cells.profile.name,
+        detail = detail,
+        confirmText = "编辑草稿",
+        onDismiss = { pendingCellDraft = null },
+        onConfirm = {
+          draftProfile = cells.profile
+          pendingCellDraft = null
+        },
+    )
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -165,6 +224,8 @@ private fun CellularHome(
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
   val messenger = rememberMessenger()
+  val credentials by CoverageCredentialsStore.credentials.collectAsState()
+  val configState = rememberUpdatedState(config)
   // 扫描中状态：禁用重复点击，并在行内显示「扫描中…」
   var scanning by remember { mutableStateOf(false) }
   val cellular = config.cellular
@@ -258,23 +319,24 @@ private fun CellularHome(
         if (profile == null) {
           messenger.show("没有解析到有效基站（需要 mcc / cell_id / lat / lon 四列）")
         } else {
-          AppStore.update { cfg ->
-            cfg.copy(
-                // 同一时间只保留一份数据库模板
-                cellularProfiles =
-                    cfg.cellularProfiles.filterNot { it.source == CellDatabase.SOURCE_DATABASE } +
-                        profile,
-                cellular =
-                    cfg.cellular.copy(
-                        enabled = true,
-                        useDatabase = true,
-                        followLocation = true,
-                        databaseId = profile.id,
-                        databasePath = fileName,
-                    ),
-            )
-          }
-          messenger.show("已导入 ${towers.size} 个基站（$fileName）")
+          val created =
+              AppStore.updateForId { id ->
+                val saved = profile.copy(id = id)
+                AppStore.config.value.copy(
+                    // 查询草稿仍可作为固定模板保留，不能因它碰巧排在前面而被 CSV 导入替换。
+                    cellularProfiles = AppStore.config.value.cellularProfiles + saved,
+                    cellular =
+                        AppStore.config.value.cellular.copy(
+                            enabled = true,
+                            useDatabase = true,
+                            followLocation = true,
+                            databaseId = saved.id,
+                            databasePath = fileName,
+                        ),
+                )
+              }
+          if (created) messenger.show("已导入 ${towers.size} 个基站（$fileName）")
+          else messenger.show("基站数据库保存失败，请重试")
         }
       }
     }
@@ -322,7 +384,7 @@ private fun CellularHome(
                 // 先滚动、再让出顶栏/导航栏高度：内容从玻璃栏下面穿过
                 .topBarScroll()
                 .verticalScroll(rememberScrollState(), overscrollEffect = null)
-                .padding(padding)
+                .padding(padding),
     ) {
       PreferenceGroup("总开关") {
         SwitchPreference(
@@ -436,6 +498,16 @@ private fun CellularHome(
             onClick = { exportToClipboard() },
         )
       }
+      VerticalGap()
+      PreferenceGroup("按虚拟位置查询") {
+        InfoPreference("OpenCelliD", if (credentials.hasOpenCellId()) "已配置" else "未配置")
+        CoverageQueryButton(
+            source = CoverageSource.OPENCELLID,
+            onDraft = { draft, detail -> onCreateDraft(draft.profile) },
+            onMessage = { messenger.show(it) },
+        )
+        PreferenceHint("按当前虚拟位置的 WGS-84 坐标查询约 300 米内的基站；结果只在草稿中，编辑并保存后才写入模板。")
+      }
 
       VerticalGap()
       PreferenceGroup("跟随与抖动") {
@@ -453,7 +525,7 @@ private fun CellularHome(
 
       PreferenceHint(
           "Hook 覆盖 getAllCellInfo / requestCellInfoUpdate / getCellLocation / " +
-              "getSignalStrength / 网络制式与运营商；模拟只在「开始模拟」后、且应用在作用域内时生效。"
+              "getSignalStrength / 网络制式与运营商；模拟只在「开始模拟」后、且当前应用在作用域内时生效。",
       )
       VerticalGap(24)
     }
@@ -461,7 +533,7 @@ private fun CellularHome(
 }
 
 @Composable
-private fun CellularProfileRow(
+internal fun CellularProfileRow(
     profile: CellularProfile,
     active: Boolean,
     editable: Boolean,

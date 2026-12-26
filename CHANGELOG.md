@@ -3,6 +3,15 @@
 本文件记录面向用户的变更。格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [1.3.0] - 2026-12-26
+
+### 新增
+
+- Wi-Fi 页可从 WiGLE 按虚拟位置查询附近热点，预览确认后保存为模板。
+- 基站页可从 OpenCelliD 按虚拟位置查询附近基站，检查草稿后保存。
+- 设置新增网络数据服务：管理凭据，支持分别清空输入框，凭据不会同步给其他应用。
+- 这轮改动未经充分测试，可能存在问题，随缘更新。
+
 ## [1.2.1] - 2026-12-08
 
 ### 改进
@@ -104,3 +113,6 @@
 [1.0.0]: https://github.com/z1298808165/LocationInfo/releases/tag/v1.0.0
 [1.1.0]: https://github.com/z1298808165/LocationInfo/releases/tag/v1.1.0
 [1.1.1]: https://github.com/z1298808165/LocationInfo/releases/tag/v1.1.1
+[1.2.0]: https://github.com/z1298808165/LocationInfo/releases/tag/v1.2.0
+[1.2.1]: https://github.com/z1298808165/LocationInfo/releases/tag/v1.2.1
+[1.3.0]: https://github.com/z1298808165/LocationInfo/releases/tag/v1.3.0

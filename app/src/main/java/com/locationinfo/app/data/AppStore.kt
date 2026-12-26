@@ -64,6 +64,22 @@ object AppStore {
     publish()
   }
 
+  /** A query-derived template must not share an id with another profile when publishing. */
+  fun updateForId(transform: (String) -> AppConfig): Boolean {
+    var existing = _config.value
+    repeat(8) {
+      val next = newId()
+      if (
+          existing.wifiProfiles.none { it.id == next } &&
+              existing.cellularProfiles.none { it.id == next }
+      ) {
+        update { transform(next) }
+        return true
+      }
+    }
+    return false
+  }
+
   /** Updates the in-memory value without publishing (used while dragging sliders). */
   fun preview(transform: (AppConfig) -> AppConfig) {
     _config.value = transform(_config.value)
